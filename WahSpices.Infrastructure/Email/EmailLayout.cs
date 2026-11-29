@@ -232,10 +232,6 @@ public static class EmailLayout
     public static RenderedEmail Render(EmailBrand b, string subject, string preheader, string bodyHtml, string reason, bool showHelp = true, string? footerHtml = null)
     {
         var name = b.Name;
-        var sp = name.IndexOf(' ');
-        var wordmark = sp > 0
-            ? $@"<span style=""color:{Orange}"">{H(name[..sp])}</span>{H(name[sp..])}"
-            : $@"<span style=""color:#ffffff"">{H(name)}</span>";
 
         var help = showHelp ? HelpBlock(b) : "";
         var html = $@"<!DOCTYPE html>
@@ -278,9 +274,7 @@ public static class EmailLayout
 <!--[if mso]><table role=""presentation"" width=""600"" cellpadding=""0"" cellspacing=""0"" border=""0""><tr><td><![endif]-->
 <table role=""presentation"" class=""wrap"" width=""600"" cellpadding=""0"" cellspacing=""0"" border=""0"" style=""width:600px;max-width:600px;background:#ffffff;border-radius:18px;overflow:hidden"">
   <tr><td align=""center"" bgcolor=""{Green}"" style=""background:{Green};padding:26px 24px 22px"">
-    <!--notext--><a href=""{Attr(b.FrontendUrl)}"" target=""_blank"" style=""text-decoration:none""><img src=""{Attr(b.LogoUrl)}"" width=""64"" height=""64"" alt=""{Attr(name)} logo"" style=""display:block;margin:0 auto 10px;width:64px;height:64px;border:3px solid {Orange};border-radius:50%;background:{Cream};font-family:{Font};font-size:10px;line-height:14px;color:{GreenDark};text-align:center""></a><!--/notext-->
-    <a href=""{Attr(b.FrontendUrl)}"" target=""_blank"" style=""text-decoration:none;font-family:{Font};font-size:28px;line-height:34px;font-weight:800;letter-spacing:0.5px;color:#ffffff"">{wordmark}</a>
-    {(string.IsNullOrWhiteSpace(b.Tagline) ? "" : $@"<div style=""font-family:{Font};font-size:13px;line-height:18px;font-style:italic;color:{Sand};padding-top:4px"">{H(b.Tagline)}</div>")}
+    <!--notext--><a href=""{Attr(b.FrontendUrl)}"" target=""_blank"" style=""text-decoration:none""><img src=""{Attr(b.LogoUrl)}"" width=""180"" height=""102"" alt=""{Attr(name)}"" style=""display:block;margin:0 auto;width:180px;height:102px;padding:10px 16px;border-radius:14px;background:{Cream};font-family:{Font};font-size:24px;line-height:30px;font-weight:800;color:{GreenDark};text-align:center""></a><!--/notext-->
   </td></tr>
   <tr><td height=""5"" bgcolor=""{Orange}"" style=""height:5px;line-height:5px;font-size:0;background:{Orange}"">&nbsp;</td></tr>
   <tr><td class=""px"" style=""padding:32px 36px 12px;font-family:{Font};color:{Ink}"">

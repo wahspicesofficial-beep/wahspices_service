@@ -25,7 +25,7 @@ public sealed record EmailBrand
     public string FrontendUrl { get; init; } = "https://wahspices.com";   // no trailing slash
     public string AssetBaseUrl { get; init; } = "https://wahspices.com";  // where /uploads/** is served (the API origin)
 
-    public string LogoUrl => $"{FrontendUrl}/wah_logo.jpg";
+    public string LogoUrl => $"{FrontendUrl}/wah_logo.png";
     public string Link(string path) => FrontendUrl + (path.StartsWith('/') ? path : "/" + path);
 
     /// <summary>Absolute URL for a stored image path (/uploads/… → API origin, /images/… → frontend, http(s) kept).</summary>

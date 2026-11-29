@@ -47,7 +47,7 @@ public static class InvoicePdfRenderer
                 using var s = asm.GetManifestResourceStream(name)!;
                 QuestPDF.Drawing.FontManager.RegisterFont(s);
             }
-            else if (name.EndsWith("wah_logo.jpg", StringComparison.OrdinalIgnoreCase))
+            else if (name.EndsWith("wah_logo.png", StringComparison.OrdinalIgnoreCase))
             {
                 using var s = asm.GetManifestResourceStream(name)!;
                 using var ms = new MemoryStream();
@@ -103,8 +103,8 @@ public static class InvoicePdfRenderer
             {
                 col.Item().Row(row =>
                 {
-                    if (logo != null)
-                        row.ConstantItem(64).Height(64).Element(e => SafeImage(e, logo));
+                    if (logo != null)   // the built-in WAH Spices logo is landscape (~1.8 : 1); an uploaded logo keeps the square box
+                        row.ConstantItem(ReferenceEquals(logo, DefaultLogo) ? 112 : 64).Height(64).Element(e => SafeImage(e, logo));
                     row.ConstantItem(logo != null ? 10 : 0);
                     row.RelativeItem().Column(c =>
                     {

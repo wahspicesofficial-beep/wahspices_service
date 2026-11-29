@@ -21,7 +21,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Assets\Fonts\*.ttf" />
-    <EmbeddedResource Include="Assets\Images\*.jpg" />
+    <EmbeddedResource Include="Assets\Images\*.png" />
   </ItemGroup>
 
   <PropertyGroup>
