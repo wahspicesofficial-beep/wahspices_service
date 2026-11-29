@@ -95,6 +95,8 @@ public class AppDbContext : DbContext
     public DbSet<SalesOrder> SalesOrders => Set<SalesOrder>();
     public DbSet<SalesOrderItem> SalesOrderItems => Set<SalesOrderItem>();
     public DbSet<SalesOrderBill> SalesOrderBills => Set<SalesOrderBill>();
+    public DbSet<SalesArea> SalesAreas => Set<SalesArea>();
+    public DbSet<SalesAreaMember> SalesAreaMembers => Set<SalesAreaMember>();
     public DbSet<SiteSettings> SiteSettings => Set<SiteSettings>();
     public DbSet<BarcodeLog> BarcodeLogs => Set<BarcodeLog>();
     // Company finance & compliance (CompanyFinance.cs; mapping in CompanyFinanceModel.cs)
@@ -379,6 +381,28 @@ public class AppDbContext : DbContext
             e.Property(x => x.TaxAmount).HasColumnType("decimal(10,2)");
             e.Property(x => x.LineTotal).HasColumnType("decimal(10,2)");
             e.HasOne(x => x.Product).WithMany().HasForeignKey(x => x.ProductId).IsRequired(false).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        // ── Field sales areas ────────────────────────
+        modelBuilder.Entity<SalesArea>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(100);
+            e.Property(x => x.Code).HasMaxLength(30);
+            e.Property(x => x.City).HasMaxLength(100);
+            e.Property(x => x.Description).HasMaxLength(500);
+            e.HasIndex(x => x.Name);
+        });
+        modelBuilder.Entity<SalesAreaMember>(e =>
+        {
+            e.HasOne(x => x.SalesArea).WithMany(a => a.Members).HasForeignKey(x => x.SalesAreaId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.SalesAreaId, x.AdminUserId });
+            e.HasIndex(x => x.AdminUserId);
+        });
+        modelBuilder.Entity<RetailClient>().HasOne(x => x.SalesArea).WithMany(a => a.Clients).HasForeignKey(x => x.SalesAreaId).IsRequired(false).OnDelete(DeleteBehavior.NoAction);
+        modelBuilder.Entity<SalesOrder>(e =>
+        {
+            e.HasOne(x => x.SalesArea).WithMany().HasForeignKey(x => x.SalesAreaId).IsRequired(false).OnDelete(DeleteBehavior.NoAction);
+            e.HasIndex(x => x.SalespersonId);
         });
 
         // ── Employee ─────────────────────────────────

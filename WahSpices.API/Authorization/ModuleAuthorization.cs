@@ -41,6 +41,7 @@ public static class AdminModules
     {
         ["WebsiteUsers"]  = "Website Users",
         ["FieldSales"]    = "Field Sales",
+        ["FieldSalesManage"] = "Field Sales (all salespeople)",
         ["AccessControl"] = "Access Control",
         ["Website"]       = "Website Content",
         ["Messages"]      = "Contact Messages",

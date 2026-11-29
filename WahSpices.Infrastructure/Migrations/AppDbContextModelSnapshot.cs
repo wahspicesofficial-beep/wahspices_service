@@ -5389,6 +5389,9 @@ namespace WahSpices.Infrastructure.Migrations
                     b.Property<string>("Phone")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<int?>("SalesAreaId")
+                        .HasColumnType("int");
+
                     b.Property<string>("State")
                         .HasColumnType("nvarchar(max)");
 
@@ -5399,6 +5402,8 @@ namespace WahSpices.Infrastructure.Migrations
                         .HasColumnType("nvarchar(max)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("SalesAreaId");
 
                     b.ToTable("RetailClients");
                 });
@@ -5810,6 +5815,94 @@ namespace WahSpices.Infrastructure.Migrations
                     b.ToTable("SalaryStructures");
                 });
 
+            modelBuilder.Entity("WahSpices.Domain.Entities.SalesArea", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("City")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("Code")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name");
+
+                    b.ToTable("SalesAreas");
+                });
+
+            modelBuilder.Entity("WahSpices.Domain.Entities.SalesAreaMember", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AdminUserId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("SalesAreaId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AdminUserId");
+
+                    b.HasIndex("SalesAreaId", "AdminUserId");
+
+                    b.ToTable("SalesAreaMembers");
+                });
+
             modelBuilder.Entity("WahSpices.Domain.Entities.SalesOrder", b =>
                 {
                     b.Property<int>("Id")
@@ -5849,6 +5942,12 @@ namespace WahSpices.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<int?>("SalesAreaId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("SalespersonId")
+                        .HasColumnType("int");
+
                     b.Property<string>("SalespersonName")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -5874,6 +5973,10 @@ namespace WahSpices.Infrastructure.Migrations
                     b.HasIndex("BillId");
 
                     b.HasIndex("ClientId");
+
+                    b.HasIndex("SalesAreaId");
+
+                    b.HasIndex("SalespersonId");
 
                     b.ToTable("SalesOrders");
                 });
@@ -7496,6 +7599,16 @@ namespace WahSpices.Infrastructure.Migrations
                     b.Navigation("Region");
                 });
 
+            modelBuilder.Entity("WahSpices.Domain.Entities.RetailClient", b =>
+                {
+                    b.HasOne("WahSpices.Domain.Entities.SalesArea", "SalesArea")
+                        .WithMany("Clients")
+                        .HasForeignKey("SalesAreaId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.Navigation("SalesArea");
+                });
+
             modelBuilder.Entity("WahSpices.Domain.Entities.ReturnItem", b =>
                 {
                     b.HasOne("WahSpices.Domain.Entities.OrderItem", "OrderItem")
@@ -7572,6 +7685,17 @@ namespace WahSpices.Infrastructure.Migrations
                     b.Navigation("Employee");
                 });
 
+            modelBuilder.Entity("WahSpices.Domain.Entities.SalesAreaMember", b =>
+                {
+                    b.HasOne("WahSpices.Domain.Entities.SalesArea", "SalesArea")
+                        .WithMany("Members")
+                        .HasForeignKey("SalesAreaId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("SalesArea");
+                });
+
             modelBuilder.Entity("WahSpices.Domain.Entities.SalesOrder", b =>
                 {
                     b.HasOne("WahSpices.Domain.Entities.SalesOrderBill", "Bill")
@@ -7584,9 +7708,16 @@ namespace WahSpices.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("WahSpices.Domain.Entities.SalesArea", "SalesArea")
+                        .WithMany()
+                        .HasForeignKey("SalesAreaId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
                     b.Navigation("Bill");
 
                     b.Navigation("Client");
+
+                    b.Navigation("SalesArea");
                 });
 
             modelBuilder.Entity("WahSpices.Domain.Entities.SalesOrderBill", b =>
@@ -7829,6 +7960,13 @@ namespace WahSpices.Infrastructure.Migrations
             modelBuilder.Entity("WahSpices.Domain.Entities.ReturnOrder", b =>
                 {
                     b.Navigation("Items");
+                });
+
+            modelBuilder.Entity("WahSpices.Domain.Entities.SalesArea", b =>
+                {
+                    b.Navigation("Clients");
+
+                    b.Navigation("Members");
                 });
 
             modelBuilder.Entity("WahSpices.Domain.Entities.SalesOrder", b =>

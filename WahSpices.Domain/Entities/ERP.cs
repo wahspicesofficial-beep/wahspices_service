@@ -896,6 +896,9 @@ public class RetailClient : BaseEntity
     public decimal CurrentOutstanding { get; set; } = 0;
     public bool IsActive { get; set; } = true;
     public string? Notes { get; set; }
+    /// <summary>Field-sales area (beat) the shop belongs to — salespeople only see shops in their own areas.</summary>
+    public int? SalesAreaId { get; set; }
+    public virtual SalesArea? SalesArea { get; set; }
     public ICollection<SalesOrder> Orders { get; set; } = new List<SalesOrder>();
     public ICollection<SalesOrderBill> Bills { get; set; } = new List<SalesOrderBill>();
 }
@@ -905,6 +908,11 @@ public class SalesOrder : BaseEntity
     public string OrderNumber { get; set; } = string.Empty;
     public int ClientId { get; set; }
     public string SalespersonName { get; set; } = string.Empty;
+    /// <summary>Admin user who took the order (the salesperson's login). Null for orders from before areas existed.</summary>
+    public int? SalespersonId { get; set; }
+    /// <summary>Area of the shop at the time the order was taken (kept even if the shop moves area later).</summary>
+    public int? SalesAreaId { get; set; }
+    public virtual SalesArea? SalesArea { get; set; }
     public DateTime OrderDate { get; set; }
     public string Status { get; set; } = "Draft"; // Draft, Confirmed, Dispatched, Delivered, Billed, Cancelled
     public decimal SubTotal { get; set; } = 0;
@@ -959,4 +967,26 @@ public class BarcodeLog : BaseEntity
     public int Quantity { get; set; } = 1;
     public string? Notes { get; set; }
     public virtual Product? Product { get; set; }
+}
+
+
+/// <summary>A field-sales area / beat (e.g. "Varachha", "Adajan–Pal"). Shops belong to one area; salespeople are
+/// assigned one or more areas and see / take orders only for shops in them.</summary>
+public class SalesArea : BaseEntity
+{
+    public string Name { get; set; } = string.Empty;
+    public string? Code { get; set; }
+    public string? City { get; set; }
+    public string? Description { get; set; }
+    public bool IsActive { get; set; } = true;
+    public ICollection<SalesAreaMember> Members { get; set; } = new List<SalesAreaMember>();
+    public ICollection<RetailClient> Clients { get; set; } = new List<RetailClient>();
+}
+
+/// <summary>Salesperson (admin user) ↔ area assignment.</summary>
+public class SalesAreaMember : BaseEntity
+{
+    public int SalesAreaId { get; set; }
+    public int AdminUserId { get; set; }
+    public virtual SalesArea SalesArea { get; set; } = null!;
 }
