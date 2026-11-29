@@ -146,11 +146,12 @@ public static class WahTokenEvents
         if (session.ExpiresAt < DateTime.UtcNow) { Fail(ctx, "Session expired. Please sign in again."); return; }
 
         var settings = await http.RequestServices.GetRequiredService<AdminSecuritySettingsService>().GetAsync(db);
-        if (settings.IdleTimeoutMinutes > 0 && session.LastActiveAt < DateTime.UtcNow.AddMinutes(-settings.IdleTimeoutMinutes))
+        var idleMinutes = AdminAppClient.IdleTimeoutMinutes(session, http.RequestServices.GetRequiredService<IConfiguration>());
+        if (session.LastActiveAt < DateTime.UtcNow.AddMinutes(-idleMinutes))
         {
             session.RevokedAt = DateTime.UtcNow;
             await db.SaveChangesAsync();
-            Fail(ctx, $"Signed out after {settings.IdleTimeoutMinutes} minutes of inactivity.");
+            Fail(ctx, "You were signed out after a long time without use. Please sign in again.");
             return;
         }
         if (!AdminSecuritySettingsService.IpAllowed(settings, http))
@@ -170,4 +171,49 @@ public static class WahTokenEvents
         ctx.HttpContext.Items[FailureReasonKey] = reason;
         ctx.Fail(reason);
     }
+}
+
+/// <summary>
+/// Admin session policy (web admin and the WAH! Admin mobile app).
+///  • Access token (JWT): Jwt:AdminAccessTokenMinutesV2 — default 1 day.
+///  • Refresh token: rotates on every refresh and its expiry SLIDES — web Jwt:AdminWebRefreshDays (default 7),
+///    app Jwt:AdminAppRefreshDays (default 30). While it is used within that window the admin never has to sign in
+///    again; an unused session ends when the window runs out. Hard cap Jwt:AdminSessionMaxDays (default 365).
+///  • The session's own expiry (AdminSession.ExpiresAt) follows the refresh window, so inactivity = the window.
+/// A phone can't keep the browser's httpOnly cookie across restarts, so app sign-ins get the refresh token in the
+/// response body. An app request carries "X-Wah-Client: admin-app" and no Origin header (browsers always send
+/// Origin on cross-site and POST requests and can't drop it, so a web page can't claim to be the app).
+/// App sessions are tagged in AdminSession.UserAgent; every session shows in Access Control → Sessions and can be
+/// revoked there (instantly — each request checks its session).
+/// </summary>
+public static class AdminAppClient
+{
+    public const string SessionTag = "[WAH Admin App] ";
+
+    public static bool IsAppRequest(HttpContext http) =>
+        string.Equals(http.Request.Headers["X-Wah-Client"].FirstOrDefault(), "admin-app", StringComparison.OrdinalIgnoreCase)
+        && string.IsNullOrEmpty(http.Request.Headers.Origin.FirstOrDefault());
+
+    public static bool IsAppSession(WahSpices.Domain.Entities.AdminSession? session) =>
+        session?.UserAgent?.StartsWith(SessionTag, StringComparison.Ordinal) == true;
+
+    /// <summary>Access-token lifetime in minutes (web and app).</summary>
+    public static int AccessMinutes(IConfiguration config) =>
+        Math.Clamp(config.GetValue("Jwt:AdminAccessTokenMinutesV2", 1440), 5, 1440);
+
+    /// <summary>Sliding refresh window: 7 days for the web, 30 days for the app.</summary>
+    public static TimeSpan RefreshWindow(bool app, IConfiguration config) => app
+        ? TimeSpan.FromDays(Math.Clamp(config.GetValue("Jwt:AdminAppRefreshDays", 30), 1, 90))
+        : TimeSpan.FromDays(Math.Clamp(config.GetValue("Jwt:AdminWebRefreshDays", 7), 1, 30));
+
+    public static TimeSpan RefreshWindow(WahSpices.Domain.Entities.AdminSession session, IConfiguration config) =>
+        RefreshWindow(IsAppSession(session), config);
+
+    /// <summary>Absolute cap on one session, however often it is refreshed.</summary>
+    public static TimeSpan MaxLifetime(IConfiguration config) =>
+        TimeSpan.FromDays(Math.Clamp(config.GetValue("Jwt:AdminSessionMaxDays", 365), 7, 730));
+
+    /// <summary>Inactivity limit for a session = its refresh window (the session slides forward on every refresh).</summary>
+    public static int IdleTimeoutMinutes(WahSpices.Domain.Entities.AdminSession session, IConfiguration config) =>
+        (int)RefreshWindow(session, config).TotalMinutes;
 }

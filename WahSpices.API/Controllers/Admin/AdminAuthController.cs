@@ -50,8 +50,7 @@ public class AdminAuthController : ControllerBase
         _db = db; _config = config; _logger = logger; _cache = cache; _security = security;
     }
 
-    private int AccessMinutes => Math.Clamp(_config.GetValue<int>("Jwt:AdminAccessTokenMinutes", 15), 1, 60);
-    private int SessionHours  => Math.Clamp(_config.GetValue<int>("Jwt:AdminExpiryHours", 8), 1, 72);
+    private int AccessMinutes => AdminAppClient.AccessMinutes(_config);   // 1 day (see AdminAppClient for the whole session policy)
 
     // ── Login ─────────────────────────────────────────────────────────────
     [AllowAnonymous]
@@ -307,13 +306,14 @@ public class AdminAuthController : ControllerBase
         var admin   = await _db.AdminUsers.Include(a => a.AdminRole).FirstOrDefaultAsync(a => a.Id == adminId && !a.IsDeleted);
         var session = await _db.AdminSessions.FirstOrDefaultAsync(s => s.Id == sessionId && s.AdminUserId == adminId);
         var settings = await _security.GetAsync(_db);
+        var idleMinutes = session == null ? 0 : AdminAppClient.IdleTimeoutMinutes(session, _config);
 
         if (admin == null || !admin.IsActive || session == null || session.RevokedAt != null || session.ExpiresAt < DateTime.UtcNow
-            || (settings.IdleTimeoutMinutes > 0 && session.LastActiveAt < DateTime.UtcNow.AddMinutes(-settings.IdleTimeoutMinutes))
+            || (idleMinutes > 0 && session.LastActiveAt < DateTime.UtcNow.AddMinutes(-idleMinutes))
             || !AdminSecuritySettingsService.IpAllowed(settings, HttpContext))
         {
             if (session != null && session.RevokedAt == null && (session.ExpiresAt < DateTime.UtcNow ||
-                (settings.IdleTimeoutMinutes > 0 && session.LastActiveAt < DateTime.UtcNow.AddMinutes(-settings.IdleTimeoutMinutes))))
+                (idleMinutes > 0 && session.LastActiveAt < DateTime.UtcNow.AddMinutes(-idleMinutes))))
             {
                 session.RevokedAt = DateTime.UtcNow;
                 await _db.SaveChangesAsync();
@@ -327,8 +327,11 @@ public class AdminAuthController : ControllerBase
         switch (RefreshSessions.Check(sessions, key, token!, out var rs))
         {
             case RefreshCheck.Valid:
-                next = RefreshSessions.Rotate(rs!, owner, TimeSpan.FromHours(SessionHours), TimeSpan.FromHours(SessionHours));
-                rs!.ExpiresAt = new DateTimeOffset(session.ExpiresAt, TimeSpan.Zero).ToUnixTimeSeconds();
+                // Sliding window: every refresh pushes the expiry forward (capped by the session's max lifetime),
+                // so an admin who keeps using the admin never has to sign in again.
+                next = RefreshSessions.Rotate(rs!, owner, AdminAppClient.RefreshWindow(session, _config), AdminAppClient.MaxLifetime(_config));
+                session.ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(rs!.ExpiresAt).UtcDateTime;
+                admin.RefreshTokenExpiry = session.ExpiresAt;
                 break;
             case RefreshCheck.Grace:
                 break;
@@ -353,12 +356,13 @@ public class AdminAuthController : ControllerBase
         admin.RefreshToken = RefreshSessions.Serialize(sessions);
         await _db.SaveChangesAsync();
 
-        if (next != null) RefreshCookies.Set(HttpContext, RefreshCookies.Admin, next, new DateTimeOffset(session.ExpiresAt, TimeSpan.Zero));
+        var appSession = AdminAppClient.IsAppSession(session) && AdminAppClient.IsAppRequest(HttpContext);
+        if (next != null && !appSession) RefreshCookies.Set(HttpContext, RefreshCookies.Admin, next, new DateTimeOffset(session.ExpiresAt, TimeSpan.Zero));
         return Ok(ApiResponse<object>.Ok(new
         {
             Admin        = ProfilePayload(admin, includeActive: false),
             Token        = GenerateJwt(admin, jti, session.Id, DateTime.UtcNow.AddMinutes(AccessMinutes)),
-            RefreshToken = RefreshCookies.ReturnInBody(HttpContext) ? next ?? "" : "",
+            RefreshToken = appSession || RefreshCookies.ReturnInBody(HttpContext) ? next ?? "" : "",
             ExpiresIn    = AccessMinutes * 60
         }));
     }
@@ -487,9 +491,12 @@ public class AdminAuthController : ControllerBase
     {
         var settings = await _security.GetAsync(_db);
         var ip = ClientIp.Get(HttpContext);
+        var isApp = AdminAppClient.IsAppRequest(HttpContext);
         var ua = Request.Headers.UserAgent.FirstOrDefault();
+        if (isApp) ua = AdminAppClient.SessionTag + (ua ?? "");
         var jti = Guid.NewGuid().ToString();
-        var sessionExpiry = DateTime.UtcNow.AddHours(SessionHours);
+        var sessionLength = AdminAppClient.RefreshWindow(isApp, _config);
+        var sessionExpiry = DateTime.UtcNow.Add(sessionLength);
         AdminSession session;
         string refresh;
 
@@ -529,7 +536,7 @@ public class AdminAuthController : ControllerBase
                 .Where(s => s.AdminUserId == admin.Id && s.RevokedAt == null && s.ExpiresAt > DateTime.UtcNow)
                 .Select(s => s.Id).ToListAsync()).Select(i => i.ToString()).ToHashSet();
             sessions.RemoveAll(s => !activeIds.Contains(s.Key));    // drop refresh entries of revoked sessions
-            refresh = RefreshSessions.Create(sessions, admin.Id.ToString(), session.Id.ToString(), TimeSpan.FromHours(SessionHours));
+            refresh = RefreshSessions.Create(sessions, admin.Id.ToString(), session.Id.ToString(), sessionLength);
             admin.RefreshToken       = RefreshSessions.Serialize(sessions);
             admin.RefreshTokenExpiry = sessionExpiry;
             await _db.SaveChangesAsync();
@@ -539,12 +546,12 @@ public class AdminAuthController : ControllerBase
 
         await DefaultRoles.EnsureUpgradedAsync(_db);
 
-        RefreshCookies.Set(HttpContext, RefreshCookies.Admin, refresh, new DateTimeOffset(sessionExpiry, TimeSpan.Zero));
+        if (!isApp) RefreshCookies.Set(HttpContext, RefreshCookies.Admin, refresh, new DateTimeOffset(sessionExpiry, TimeSpan.Zero));
         var result = new
         {
             Admin        = ProfilePayload(admin, includeActive: false),
             Token        = GenerateJwt(admin, jti, session.Id, DateTime.UtcNow.AddMinutes(AccessMinutes)),
-            RefreshToken = RefreshCookies.ReturnInBody(HttpContext) ? refresh : "",
+            RefreshToken = isApp || RefreshCookies.ReturnInBody(HttpContext) ? refresh : "",
             ExpiresIn    = AccessMinutes * 60
         };
 
