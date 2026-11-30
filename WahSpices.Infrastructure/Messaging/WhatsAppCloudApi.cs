@@ -61,6 +61,8 @@ public interface IWhatsAppCloudApi
     Task<WaApiResult> DeleteTemplateAsync(string name, string? id = null, CancellationToken ct = default);
     /// <summary>Resumable Upload API → a header_handle for template examples (document / image headers). Needs WhatsApp:AppId.</summary>
     Task<(string? Handle, string? Error)> UploadTemplateSampleAsync(byte[] data, string mime, string fileName, CancellationToken ct = default);
+    /// <summary>Resumable upload (needs AppId) → file handle, e.g. for the profile photo.</summary>
+    Task<(string? Handle, string? Error)> UploadFileHandleAsync(byte[] data, string mime, string fileName, CancellationToken ct = default);
 
     Task<WaApiResult> GetPhoneNumberAsync(CancellationToken ct = default);
     Task<WaApiResult> ListPhoneNumbersAsync(CancellationToken ct = default);
@@ -284,10 +286,17 @@ public sealed class WhatsAppCloudApi : IWhatsAppCloudApi
         CanManage ? Call(HttpMethod.Delete, $"{Base}/{Waba}/message_templates?name={Uri.EscapeDataString(name)}" + (id == null ? "" : $"&hsm_id={Uri.EscapeDataString(id)}"), null, ct)
                   : Task.FromResult(NotConfigured(true));
 
-    public async Task<(string? Handle, string? Error)> UploadTemplateSampleAsync(byte[] data, string mime, string fileName, CancellationToken ct = default)
+    public Task<(string? Handle, string? Error)> UploadTemplateSampleAsync(byte[] data, string mime, string fileName, CancellationToken ct = default)
+    {
+        if (IsConfigured && WhatsAppOptions.Missing(Options.AppId))
+            return Task.FromResult<(string?, string?)>((null, "WhatsApp:AppId is not set — it is needed to upload the sample PDF for the invoice template."));
+        return UploadFileHandleAsync(data, mime, fileName, ct);
+    }
+
+    public async Task<(string? Handle, string? Error)> UploadFileHandleAsync(byte[] data, string mime, string fileName, CancellationToken ct = default)
     {
         if (!IsConfigured) return (null, NotConfigured().Error);
-        if (WhatsAppOptions.Missing(Options.AppId)) return (null, "WhatsApp:AppId is not set — it is needed to upload the sample PDF for the invoice template.");
+        if (WhatsAppOptions.Missing(Options.AppId)) return (null, "WhatsApp:AppId is not set — it is needed to upload files to Meta.");
         var start = await Call(HttpMethod.Post,
             $"{Base}/{Options.AppId}/uploads?file_name={Uri.EscapeDataString(fileName)}&file_length={data.Length}&file_type={Uri.EscapeDataString(mime)}", null, ct);
         if (!start.Ok || start.Id == null) return (null, start.Error ?? "Upload session could not be started");
@@ -299,11 +308,11 @@ public sealed class WhatsAppCloudApi : IWhatsAppCloudApi
             using var res = await _http.SendAsync(req, ct);
             var text = await res.Content.ReadAsStringAsync(ct);
             var h = res.IsSuccessStatusCode ? JsonNode.Parse(text)?["h"]?.GetValue<string>() : null;
-            return h != null ? (h, null) : (null, $"Sample upload failed (HTTP {(int)res.StatusCode})");
+            return h != null ? (h, null) : (null, $"Upload to Meta failed (HTTP {(int)res.StatusCode})");
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
         {
-            return (null, "Sample upload failed: " + ex.Message);
+            return (null, "Upload to Meta failed: " + ex.Message);
         }
     }
 

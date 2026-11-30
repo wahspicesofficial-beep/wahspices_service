@@ -549,6 +549,36 @@ public class AdminWhatsAppController(AppDbContext db, WhatsAppMessenger messenge
         return r.Ok ? Ok(ApiResponse<object>.Ok((object?)r.Json?["data"]?[0] ?? new { })) : Fail(400, "META_ERROR", r.Error ?? "Profile could not be loaded");
     }
 
+    /// <summary>Business categories WhatsApp accepts for the profile (vertical).</summary>
+    private static readonly HashSet<string> Verticals = new(StringComparer.Ordinal)
+    {
+        "RETAIL", "GROCERY", "RESTAURANT", "APPAREL", "BEAUTY", "HEALTH", "EDU", "ENTERTAIN", "EVENT_PLAN", "FINANCE",
+        "HOTEL", "TRAVEL", "AUTO", "PROF_SERVICES", "NONPROFIT", "GOVT", "OTHER", "UNDEFINED",
+    };
+
+    [HttpPost("profile/photo")]
+    [RequestSizeLimit(6 * 1024 * 1024)]
+    public async Task<IActionResult> SaveProfilePhoto(IFormFile? file, CancellationToken ct)
+    {
+        if (!api.IsConfigured) return NotSetUp();
+        if (file == null || file.Length == 0) return Fail(400, "VALIDATION", "Choose a photo.");
+        if (file.Length > 5 * 1024 * 1024) return Fail(400, "VALIDATION", "The photo must be smaller than 5 MB.");
+        using var ms = new MemoryStream();
+        await file.CopyToAsync(ms, ct);
+        var data = ms.ToArray();
+        // Trust the bytes, not the browser's content type.
+        string? mime = data.Length > 8 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF ? "image/jpeg"
+            : data.Length > 8 && data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4E && data[3] == 0x47 ? "image/png" : null;
+        if (mime == null) return Fail(400, "VALIDATION", "Use a JPG or PNG photo.");
+        var (handle, error) = await api.UploadFileHandleAsync(data, mime, mime == "image/png" ? "profile.png" : "profile.jpg", ct);
+        if (handle == null) return Fail(400, "META_ERROR", error ?? "The photo could not be uploaded to WhatsApp.");
+        var r = await api.UpdateBusinessProfileAsync(new { messaging_product = "whatsapp", profile_picture_handle = handle }, ct);
+        if (!r.Ok) return Fail(400, "META_ERROR", r.Error ?? "The profile photo could not be updated.");
+        var p = await api.GetBusinessProfileAsync(ct);
+        var url = p.Ok ? p.Json?["data"]?[0]?["profile_picture_url"]?.GetValue<string>() : null;
+        return Ok(ApiResponse<object>.Ok(new { pictureUrl = url }, "Profile photo updated."));
+    }
+
     public sealed record ProfileRequest(string? About, string? Address, string? Description, string? Email, List<string>? Websites, string? Vertical);
 
     [HttpPut("profile")]
@@ -562,6 +592,7 @@ public class AdminWhatsAppController(AppDbContext db, WhatsAppMessenger messenge
         var sites = (req.Websites ?? new()).Select(w => w.Trim()).Where(w => w.Length > 0).ToList();
         if (sites.Count > 2 || sites.Any(w => !Uri.TryCreate(w, UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https")))
             return Fail(400, "VALIDATION", "Up to 2 websites, each starting with https://");
+        if (!string.IsNullOrWhiteSpace(req.Vertical) && !Verticals.Contains(req.Vertical)) return Fail(400, "VALIDATION", "Choose a valid category.");
         var r = await api.UpdateBusinessProfileAsync(new
         {
             messaging_product = "whatsapp",
