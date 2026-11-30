@@ -108,3 +108,9 @@ public class WaNotificationSetting : BaseEntity
     public string TemplateName { get; set; } = "";
     public string Language { get; set; } = "en";
 }
+
+/// <summary>Auto-reply settings (single row, Id = 1): the whole config as JSON so it can grow without migrations.</summary>
+public class WaAutoReplySetting : BaseEntity
+{
+    public string ConfigJson { get; set; } = "{}";
+}

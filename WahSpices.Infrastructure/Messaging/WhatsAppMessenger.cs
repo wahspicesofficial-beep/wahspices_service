@@ -462,7 +462,95 @@ public sealed class WhatsAppMessenger
 
         if (msg.MediaId != null) await CacheMediaAsync(msg, ct);
         if (autoReply != null && _api.IsConfigured) await SendChatTextAsync(contact, autoReply, "system", null, ct);
+        else if (_api.IsConfigured && type != "reaction")
+        {
+            try { await AutoReplyAsync(contact, msg, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogError(ex, "WhatsApp auto-reply failed for {WaId}", contact.WaId); }
+        }
         return true;
+    }
+
+    // ── Auto-reply (Admin → WhatsApp → Auto-reply; rules in WhatsAppAutoReply.cs) ──
+    private async Task AutoReplyAsync(WaContact contact, WaMessage inbound, CancellationToken ct)
+    {
+        var cfg = await WaAutoReply.LoadAsync(_db, ct);
+        if (!cfg.Enabled || contact.OptedOut) return;
+        var now = DateTime.UtcNow;
+        var mine = _db.WaMessages.AsNoTracking().Where(m => m.ContactId == contact.Id && !m.IsDeleted);
+
+        // A team member is talking to this customer — stay quiet.
+        if (cfg.PauseAfterAgentMinutes > 0)
+        {
+            var since = now.AddMinutes(-cfg.PauseAfterAgentMinutes);
+            if (await mine.AnyAsync(m => m.Direction == WaDirections.Out && m.Event == null && m.CreatedAt >= since && m.Status != WaStatuses.Failed
+                    && m.SentBy != null && m.SentBy != "system" && m.SentBy != WaAutoReply.SentBy, ct)) return;
+        }
+
+        // 1. Tap on one of our quick-reply buttons.
+        if (inbound.Type == "interactive" && cfg.Welcome.ButtonMode == "reply")
+        {
+            string? id = null;
+            try { id = inbound.Payload == null ? null : JsonNode.Parse(inbound.Payload)?["button_reply"]?["id"]?.GetValue<string>(); } catch (JsonException) { }
+            if (id != null && id.StartsWith(WaAutoReply.ButtonPrefix) && int.TryParse(id[WaAutoReply.ButtonPrefix.Length..], out var n)
+                && n >= 1 && n <= cfg.Welcome.Buttons.Count)
+            {
+                await AutoTextAsync(contact, WaAutoReply.Fill(cfg.Welcome.Buttons[n - 1].Reply, contact), "auto:button", ct);
+                return;
+            }
+        }
+
+        // 2. Keyword rule.
+        if (inbound.Type is "text" or "button" or "interactive")
+        {
+            var rule = WaAutoReply.MatchKeyword(cfg, inbound.Body);
+            if (rule != null) { await AutoTextAsync(contact, WaAutoReply.Fill(rule.Reply, contact), "auto:keyword", ct); return; }
+        }
+
+        // 3. Outside office hours → away message (at most once per gap).
+        if (!WaAutoReply.IsOpen(cfg.OfficeHours, now))
+        {
+            var awaySince = now.AddHours(-cfg.OfficeHours.GapHours);
+            if (!await mine.AnyAsync(m => m.Payload == "auto:away" && m.CreatedAt >= awaySince && m.Status != WaStatuses.Failed, ct))
+                await AutoTextAsync(contact, WaAutoReply.Fill(cfg.OfficeHours.AwayText, contact), "auto:away", ct);
+            return;
+        }
+
+        // 4. Welcome message.
+        var w = cfg.Welcome;
+        if (!w.Enabled || w.Text.Length == 0) return;
+        if (w.Trigger == "first")
+        {
+            if (await mine.AnyAsync(m => m.Payload == "auto:welcome" && m.Status != WaStatuses.Failed, ct)) return;
+        }
+        else
+        {
+            var gapSince = now.AddHours(-w.GapHours);
+            var talkedRecently = await mine.AnyAsync(m => m.Direction == WaDirections.In && m.Id != inbound.Id && m.CreatedAt >= gapSince, ct);
+            var welcomedRecently = await mine.AnyAsync(m => m.Payload == "auto:welcome" && m.CreatedAt >= gapSince && m.Status != WaStatuses.Failed, ct);
+            if (talkedRecently || welcomedRecently) return;
+        }
+        var body = WaAutoReply.Fill(w.Text, contact);
+        if (w.ButtonMode == "reply" && w.Buttons.Count > 0)
+        {
+            var msg = NewOut(contact, "interactive", body + "\n" + string.Join("\n", w.Buttons.Select(b => "▫️ " + b.Title)), WaAutoReply.SentBy, null);
+            msg.Payload = "auto:welcome";
+            await Finish(msg, await _api.SendButtonsAsync(contact.WaId, body, w.Buttons.Select((b, i) => ($"{WaAutoReply.ButtonPrefix}{i + 1}", b.Title)), null, null, ct), ct);
+        }
+        else if (w.ButtonMode == "url" && w.Url.Length > 0)
+        {
+            var msg = NewOut(contact, "interactive", $"{body}\n🔗 {w.UrlTitle} → {w.Url}", WaAutoReply.SentBy, null);
+            msg.Payload = "auto:welcome";
+            await Finish(msg, await _api.SendCtaUrlAsync(contact.WaId, body, w.UrlTitle, w.Url, null, null, ct), ct);
+        }
+        else await AutoTextAsync(contact, body, "auto:welcome", ct);
+    }
+
+    private async Task AutoTextAsync(WaContact contact, string text, string tag, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        var msg = NewOut(contact, "text", text, WaAutoReply.SentBy, null);
+        msg.Payload = tag;
+        await Finish(msg, await _api.SendTextAsync(contact.WaId, text, true, null, ct), ct);
     }
 
     private async Task<bool> StatusAsync(JsonNode s, CancellationToken ct)

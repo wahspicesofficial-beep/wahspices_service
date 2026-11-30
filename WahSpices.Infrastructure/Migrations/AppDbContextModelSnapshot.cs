@@ -6893,6 +6893,35 @@ namespace WahSpices.Infrastructure.Migrations
                     b.ToTable("VendorPriceHistories");
                 });
 
+            modelBuilder.Entity("WahSpices.Domain.Entities.WaAutoReplySetting", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ConfigJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("WaAutoReplySettings");
+                });
+
             modelBuilder.Entity("WahSpices.Domain.Entities.WaContact", b =>
                 {
                     b.Property<int>("Id")

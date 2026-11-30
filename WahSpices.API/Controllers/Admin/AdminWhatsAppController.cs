@@ -540,6 +540,29 @@ public class AdminWhatsAppController(AppDbContext db, WhatsAppMessenger messenge
         return r.Ok ? Ok(ApiResponse<object>.Ok(new { name }, "Template deleted.")) : Fail(400, "META_ERROR", r.Error ?? "Delete failed");
     }
 
+    // ── Auto-reply ────────────────────────────────────────────────────────────
+    [HttpGet("auto-reply")]
+    public async Task<IActionResult> AutoReply(CancellationToken ct)
+    {
+        var cfg = await WaAutoReply.LoadAsync(db, ct);
+        var since = DateTime.UtcNow.AddDays(-30);
+        var sent = await db.WaMessages.AsNoTracking()
+            .Where(m => m.SentBy == WaAutoReply.SentBy && m.CreatedAt >= since && !m.IsDeleted && m.Payload != null)
+            .GroupBy(m => m.Payload!).Select(g => new { kind = g.Key, count = g.Count() }).ToListAsync(ct);
+        return Ok(ApiResponse<object>.Ok(new { config = cfg, last30 = sent.ToDictionary(x => x.kind.Replace("auto:", ""), x => x.count) }));
+    }
+
+    [HttpPut("auto-reply")]
+    public async Task<IActionResult> SaveAutoReply([FromBody] WaAutoReplyConfig cfg, CancellationToken ct)
+    {
+        if (cfg == null) return Fail(400, "VALIDATION", "Nothing to save.");
+        WaAutoReply.Normalize(cfg);
+        var error = WaAutoReply.Validate(cfg);
+        if (error != null) return Fail(400, "VALIDATION", error);
+        await WaAutoReply.SaveAsync(db, cfg, AdminName, ct);
+        return Ok(ApiResponse<object>.Ok(new { config = cfg }, cfg.Enabled ? "Auto-reply saved and switched on." : "Auto-reply saved (switched off)."));
+    }
+
     // ── Business profile ──────────────────────────────────────────────────────
     [HttpGet("profile")]
     public async Task<IActionResult> Profile(CancellationToken ct)

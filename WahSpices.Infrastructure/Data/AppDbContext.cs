@@ -99,6 +99,7 @@ public class AppDbContext : DbContext
     public DbSet<WaContact> WaContacts => Set<WaContact>();
     public DbSet<WaMessage> WaMessages => Set<WaMessage>();
     public DbSet<WaNotificationSetting> WaNotificationSettings => Set<WaNotificationSetting>();
+    public DbSet<WaAutoReplySetting> WaAutoReplySettings => Set<WaAutoReplySetting>();
     public DbSet<SalesAreaMember> SalesAreaMembers => Set<SalesAreaMember>();
     public DbSet<SiteSettings> SiteSettings => Set<SiteSettings>();
     public DbSet<BarcodeLog> BarcodeLogs => Set<BarcodeLog>();
@@ -422,6 +423,7 @@ public class AppDbContext : DbContext
             e.HasIndex(x => new { x.Event, x.CreatedAt });
             e.HasOne(x => x.Contact).WithMany(c => c.Messages).HasForeignKey(x => x.ContactId).OnDelete(DeleteBehavior.Cascade);
         });
+        modelBuilder.Entity<WaAutoReplySetting>(e => e.Property(x => x.Id).ValueGeneratedNever());   // single row, Id = 1
         modelBuilder.Entity<WaNotificationSetting>(e =>
         {
             e.Property(x => x.Event).HasMaxLength(40);
