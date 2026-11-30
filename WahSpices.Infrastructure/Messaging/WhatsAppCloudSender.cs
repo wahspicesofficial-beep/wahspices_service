@@ -101,24 +101,28 @@ public sealed class WhatsAppCloudSender : IWhatsAppSender
         !_opt.Enabled ? "WhatsApp is turned off (WhatsApp:Enabled = false)."
         : Missing(_opt.AccessToken) ? "WhatsApp access token is not set (WhatsApp:AccessToken)."
         : Missing(_opt.PhoneNumberId) ? "WhatsApp phone number ID is not set (WhatsApp:PhoneNumberId)."
-        : Missing(_opt.TemplateName) ? "No approved template name is set (WhatsApp:TemplateName)."
         : null;
 
+    // No WhatsApp:TemplateName → the built-in campaign template (Admin → WhatsApp → Templates submits it to Meta).
+    private bool UseBuiltIn => Missing(_opt.TemplateName);
+    public string TemplateName => UseBuiltIn ? WaTemplateCatalog.CampaignTemplate : _opt.TemplateName!;
+    private string[] Params => UseBuiltIn ? WaTemplateCatalog.CampaignParams : _opt.TemplateParams;
+
     public bool IsConfigured => NotConfiguredReason == null;
-    public bool RequiresImage => _opt.TemplateImageHeader;
+    public bool RequiresImage => !UseBuiltIn && _opt.TemplateImageHeader;
 
     public async Task<SendOutcome> SendTemplateAsync(string phoneDigits, WhatsAppTemplateData data, CancellationToken ct = default)
     {
         if (!IsConfigured) return new SendOutcome(SendOutcomeKind.ChannelBlocked, NotConfiguredReason, TimeSpan.FromHours(1));
 
-        var bodyParams = _opt.TemplateParams.Select(p => new
+        var bodyParams = Params.Select(p => new
         {
             type = "text",
             text = Clip(p.ToLowerInvariant() switch
             {
                 "name" => string.IsNullOrWhiteSpace(data.Name) ? "there" : data.Name.Split(' ')[0],
-                "title" => data.Title,
-                "body" => string.Join(' ', data.Body.Split(new[] { '\r', '\n', '\t' }, StringSplitOptions.RemoveEmptyEntries)),
+                "title" => string.IsNullOrWhiteSpace(data.Title) ? "New from Wah Spices" : OneLine(data.Title),
+                "body" => OneLine(data.Body) is { Length: > 0 } b ? b : "Check out our latest masalas and offers.",
                 "link" => data.Link ?? "",
                 "coupon" => data.Coupon ?? "",
                 _ => "",
@@ -126,7 +130,7 @@ public sealed class WhatsAppCloudSender : IWhatsAppSender
         }).ToList();
 
         var components = new List<object>();
-        if (_opt.TemplateImageHeader && !string.IsNullOrWhiteSpace(data.ImageUrl))
+        if (RequiresImage && !string.IsNullOrWhiteSpace(data.ImageUrl))
             components.Add(new { type = "header", parameters = new object[] { new { type = "image", image = new { link = data.ImageUrl } } } });
         if (bodyParams.Count > 0)
             components.Add(new { type = "body", parameters = bodyParams });
@@ -136,12 +140,13 @@ public sealed class WhatsAppCloudSender : IWhatsAppSender
             messaging_product = "whatsapp",
             to = phoneDigits,
             type = "template",
-            template = new { name = _opt.TemplateName, language = new { code = _opt.TemplateLanguage }, components },
+            template = new { name = TemplateName, language = new { code = _opt.TemplateLanguage }, components },
         };
 
         using var req = new HttpRequestMessage(HttpMethod.Post, $"{_opt.GraphBaseUrl.TrimEnd('/')}/{_opt.ApiVersion}/{_opt.PhoneNumberId}/messages")
         {
-            Content = JsonContent.Create(payload),
+            // StringContent (not JsonContent) so a Content-Length is always sent.
+            Content = new StringContent(JsonSerializer.Serialize(payload), System.Text.Encoding.UTF8, "application/json"),
         };
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _opt.AccessToken);
 
@@ -161,6 +166,10 @@ public sealed class WhatsAppCloudSender : IWhatsAppSender
             return new SendOutcome(SendOutcomeKind.Transient, "Network error: " + ex.Message);
         }
     }
+
+    // Template parameters may not contain new lines, tabs or more than 4 spaces in a row.
+    private static string OneLine(string? s) =>
+        string.Join(' ', (s ?? "").Split(new[] { ' ', '\r', '\n', '\t' }, StringSplitOptions.RemoveEmptyEntries));
 
     /// <summary>Meta error codes: https://developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes</summary>
     private SendOutcome Classify(HttpStatusCode status, string body)
@@ -183,6 +192,10 @@ public sealed class WhatsAppCloudSender : IWhatsAppSender
         {
             // auth / permission / account problems — nothing will go out until someone fixes the config
             190 or 10 or 200 or 131031 or 131005 or 368 => new SendOutcome(SendOutcomeKind.ChannelBlocked, msg, TimeSpan.FromHours(6)),
+            // payment method missing / failing on the WhatsApp account — no marketing message can go out
+            131042 => new SendOutcome(SendOutcomeKind.ChannelBlocked, msg + " — add a payment method in WhatsApp Manager → Billing.", TimeSpan.FromHours(6)),
+            // template missing / not approved / wrong parameters — same for every recipient
+            132000 or 132001 or 132005 or 132007 or 132012 or 132015 or 132016 => new SendOutcome(SendOutcomeKind.ChannelBlocked, msg, TimeSpan.FromHours(1)),
             // throughput / spam rate limits on the business account
             4 or 80007 or 130429 or 131048 => new SendOutcome(SendOutcomeKind.ChannelBlocked, msg, TimeSpan.FromHours(1)),
             // per-recipient pair rate limit, temporary service errors

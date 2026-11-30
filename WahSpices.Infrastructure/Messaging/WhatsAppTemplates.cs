@@ -18,6 +18,8 @@ public static class WaEvents
     public const string Invoice = "invoice";
     public const string Refund = "refund_issued";
     public const string ReturnUpdate = "return_update";
+    /// <summary>Marketing campaigns (Admin → Marketing → Campaigns) — not an automatic notification.</summary>
+    public const string Campaign = "campaign";
 }
 
 public sealed record WaButtonDef(string Type, string Text, string? Url = null, string? UrlExample = null);
@@ -118,7 +120,17 @@ public static class WaTemplateCatalog
             "Return requested, approved, rejected, picked up, received.",
             "Hi {{1}}, here is an update on your return request *{{2}}* for order {{3}}:\n\n*{{4}}*\n\nThank you for your patience.",
             ["Priya", "RET-1021", "WAH-10482", "Your return has been approved. Our courier will pick it up soon."], Footer: Footer),
+
+        new(WaEvents.Campaign, CampaignTemplate, "MARKETING", "Campaign / offer",
+            "Used by Marketing → Campaigns when “WhatsApp” is ticked: {{1}} = first name, {{2}} = campaign title, {{3}} = campaign text.",
+            "Hi {{1}} 👋\n\n*{{2}}*\n\n{{3}}\n\nTap below to shop freshly ground masalas from Wah Spices.",
+            ["Priya", "Diwali Sale — 20% off", "Use code DIWALI20 on all blended masalas till 5 November."],
+            Footer: "Wah Spices · Reply STOP to unsubscribe", Buttons: [new("URL", "Shop now", Site + "/products")]),
     ];
+
+    /// <summary>Default template for campaigns when WhatsApp:TemplateName is not set (body: name, title, text).</summary>
+    public const string CampaignTemplate = "wah_offer";
+    public static readonly string[] CampaignParams = ["name", "title", "body"];
 
     public static WaTemplateDef? ForEvent(string evt) => All.FirstOrDefault(t => t.Event == evt);
 

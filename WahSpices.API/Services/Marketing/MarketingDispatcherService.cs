@@ -200,6 +200,9 @@ public sealed class MarketingDispatcherService : BackgroundService
             }
         }
 
+        // The customer sent STOP to our WhatsApp number → no WhatsApp marketing (email may still go out).
+        if (await db.WaContacts.AsNoTracking().AnyAsync(x => x.WaId == row.Address && x.OptedOut && !x.IsDeleted, ct))
+            return new SendOutcome(SendOutcomeKind.Permanent, "skip:Sent STOP on WhatsApp");
         var wa = sp.GetRequiredService<IWhatsAppSender>();
         var data = await content.BuildWhatsAppAsync(c, row.Name, ct);
         if (wa.RequiresImage && string.IsNullOrWhiteSpace(data.ImageUrl))
