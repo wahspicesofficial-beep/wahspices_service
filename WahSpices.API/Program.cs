@@ -64,7 +64,16 @@ builder.Services.AddScoped<IEmailService, EmailService>();
 // Transactional email: templates + business details (cached) + in-process queue drained by a background worker with retries
 builder.Services.AddSingleton<WahSpices.Infrastructure.Email.IEmailQueue, WahSpices.Infrastructure.Email.EmailQueue>();
 builder.Services.AddSingleton<WahSpices.Infrastructure.Email.IEmailBrandProvider, WahSpices.Infrastructure.Email.EmailBrandProvider>();
-builder.Services.AddSingleton<WahSpices.Infrastructure.Email.IOrderEmails, WahSpices.Infrastructure.Email.OrderEmails>();
+// Order / payment / shipping notifications go out by email AND WhatsApp (OrderNotificationsFanout calls both)
+builder.Services.AddSingleton<WahSpices.Infrastructure.Email.OrderEmails>();
+builder.Services.AddSingleton<WahSpices.Infrastructure.Email.IOrderEmails, WahSpices.Infrastructure.Messaging.OrderNotificationsFanout>();
+// ── WhatsApp Business (Meta Cloud API): notifications queue, chat inbox, webhook ──
+builder.Services.AddSingleton<WahSpices.Infrastructure.Messaging.IWhatsAppQueue, WahSpices.Infrastructure.Messaging.WhatsAppQueue>();
+builder.Services.AddSingleton<WahSpices.Infrastructure.Messaging.IWhatsAppNotifier, WahSpices.Infrastructure.Messaging.WhatsAppNotifier>();
+builder.Services.AddHttpClient<WahSpices.Infrastructure.Messaging.IWhatsAppCloudApi, WahSpices.Infrastructure.Messaging.WhatsAppCloudApi>(c => c.Timeout = TimeSpan.FromSeconds(60));
+builder.Services.AddSingleton(new WahSpices.Infrastructure.Messaging.WaMediaStore(Path.Combine(builder.Environment.ContentRootPath, "App_Data")));
+builder.Services.AddScoped<WahSpices.Infrastructure.Messaging.WhatsAppMessenger>();
+builder.Services.AddHostedService<WahSpices.API.Services.WhatsApp.WhatsAppDispatcher>();
 builder.Services.AddScoped<WahSpices.Infrastructure.Email.IEmailComposer, WahSpices.Infrastructure.Email.EmailComposer>();
 builder.Services.AddHostedService<EmailDispatcher>();
 builder.Services.AddScoped<ICategoryService, CategoryService>();

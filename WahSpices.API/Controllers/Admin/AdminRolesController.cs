@@ -237,7 +237,7 @@ public static class DefaultRoles
         ("Company",                [("Company", "Company finance & compliance")]),
         ("Products & Content",     [("Products", "Products"), ("Categories", "Categories"), ("Blog", "Blog"), ("Recipes", "Recipes"), ("Reviews", "Reviews")]),
         ("Website",                [("Website", "Website Content"), ("Feedback", "Feedback"), ("Messages", "Contact Messages")]),
-        ("Marketing",              [("Marketing", "Campaigns & Broadcasts")]),
+        ("Marketing",              [("Marketing", "Campaigns & Broadcasts"), ("WhatsApp", "WhatsApp inbox, templates & notifications")]),
         ("Reports & System",       [("Analytics", "Analytics"), ("Reports", "Reports"), ("AccessControl", "Access Control"), ("Settings", "Settings")]),
     ];
 
@@ -267,7 +267,7 @@ public static class DefaultRoles
          "bg-blue-50 text-blue-700",
          true,
          Only("Dashboard","Orders","Returns","Payments","WebsiteUsers","Billing","Customers","Inventory",
-              "Products","Categories","Reviews","Website","Feedback","Messages","Analytics","Reports","Staff","Marketing")),
+              "Products","Categories","Reviews","Website","Feedback","Messages","Analytics","Reports","Staff","Marketing","WhatsApp")),
 
         ("Accountant",
          "Billing, payments, GST, expenses and payroll",
@@ -285,7 +285,7 @@ public static class DefaultRoles
          "Orders, returns, customers, website users and field sales",
          "bg-purple-50 text-purple-700",
          true,
-         Only("Dashboard","Orders","Returns","Customers","WebsiteUsers","FieldSales","Billing")),
+         Only("Dashboard","Orders","Returns","Customers","WebsiteUsers","FieldSales","Billing","WhatsApp")),
 
         ("HR Manager",
          "Staff, attendance, leave and payroll",

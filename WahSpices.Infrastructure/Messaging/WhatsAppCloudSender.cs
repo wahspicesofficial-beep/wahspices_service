@@ -36,6 +36,19 @@ public sealed class WhatsAppOptions
     public string? TemplateName { get; set; }
     public string TemplateLanguage { get; set; } = "en";
     public string ApiVersion { get; set; } = "v21.0";
+    /// <summary>WhatsApp Business Account ID (templates, webhook subscription).</summary>
+    public string? BusinessAccountId { get; set; }
+    /// <summary>Meta App ID — only needed to upload the sample PDF when creating the invoice (document) template.</summary>
+    public string? AppId { get; set; }
+    /// <summary>Meta app secret — verifies the X-Hub-Signature-256 of incoming webhooks.</summary>
+    public string? AppSecret { get; set; }
+    /// <summary>Any secret word; Meta sends it back when the webhook URL is verified.</summary>
+    public string? VerifyToken { get; set; }
+    /// <summary>Graph API host (overridable only for local testing).</summary>
+    public string GraphBaseUrl { get; set; } = "https://graph.facebook.com";
+
+    public static bool Missing(string? v) =>
+        string.IsNullOrWhiteSpace(v) || v.StartsWith("SET-", StringComparison.OrdinalIgnoreCase) || v.Contains("YOUR_", StringComparison.OrdinalIgnoreCase);
     /// <summary>Body parameters, in order, for {{1}}, {{2}} … — any of: name, title, body, link, coupon.</summary>
     public string[] TemplateParams { get; set; } = { "name", "title" };
     /// <summary>The template has an IMAGE header: the campaign image is sent as the header (campaigns without an image are skipped for WhatsApp).</summary>
@@ -82,8 +95,7 @@ public sealed class WhatsAppCloudSender : IWhatsAppSender
         _opt = config.GetSection("WhatsApp").Get<WhatsAppOptions>() ?? new WhatsAppOptions();
     }
 
-    private static bool Missing(string? v) =>
-        string.IsNullOrWhiteSpace(v) || v.StartsWith("SET-", StringComparison.OrdinalIgnoreCase) || v.Contains("YOUR_", StringComparison.OrdinalIgnoreCase);
+    private static bool Missing(string? v) => WhatsAppOptions.Missing(v);
 
     public string? NotConfiguredReason =>
         !_opt.Enabled ? "WhatsApp is turned off (WhatsApp:Enabled = false)."
@@ -127,7 +139,7 @@ public sealed class WhatsAppCloudSender : IWhatsAppSender
             template = new { name = _opt.TemplateName, language = new { code = _opt.TemplateLanguage }, components },
         };
 
-        using var req = new HttpRequestMessage(HttpMethod.Post, $"https://graph.facebook.com/{_opt.ApiVersion}/{_opt.PhoneNumberId}/messages")
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"{_opt.GraphBaseUrl.TrimEnd('/')}/{_opt.ApiVersion}/{_opt.PhoneNumberId}/messages")
         {
             Content = JsonContent.Create(payload),
         };

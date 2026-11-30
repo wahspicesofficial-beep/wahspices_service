@@ -36,6 +36,7 @@ public class AuthService : IAuthService
     private readonly ILogger<AuthService> _logger;
     private readonly IEmailComposer _emails;
     private readonly IMemoryCache _cache;
+    private readonly WahSpices.Infrastructure.Messaging.IWhatsAppNotifier _whatsApp;
 
     private const string EmailVerifyPurpose = "email-verify";
     private const int OtpMinutes = 5;
@@ -44,8 +45,10 @@ public class AuthService : IAuthService
     private const string GenericLoginError = "Invalid email or password";
     private const string GenericSentMessage = "If this email can be used, we've sent a 6-digit code to it.";
 
-    public AuthService(AppDbContext db, IConfiguration config, ILogger<AuthService> logger, IEmailComposer emails, IMemoryCache cache)
+    public AuthService(AppDbContext db, IConfiguration config, ILogger<AuthService> logger, IEmailComposer emails, IMemoryCache cache,
+        WahSpices.Infrastructure.Messaging.IWhatsAppNotifier whatsApp)
     {
+        _whatsApp = whatsApp;
         _db = db;
         _config = config;
         _logger = logger;
@@ -152,7 +155,10 @@ public class AuthService : IAuthService
         var auth = await IssueSessionAsync(user);
         _logger.LogInformation("Email verified and account activated: {Email}", email);
         if (firstVerification)
+        {
             await _emails.QueueAsync(user.Email, user.Name, "auth-welcome", b => EmailTemplates.Welcome(b, user.Name));
+            _whatsApp.Welcome(user.Id);
+        }
         return ApiResponse<AuthResponse>.Ok(auth, "Email verified! Welcome to Wah Spices.");
     }
 
@@ -245,10 +251,11 @@ public class AuthService : IAuthService
 
         var otp = await CreateOtpAsync(phone, purpose);
 
-        // TODO: integrate SMS provider (MSG91). Never log codes outside Development.
+        // Delivered on WhatsApp (authentication template with a copy-code button). Never log codes outside Development.
+        var onWhatsApp = _whatsApp.Otp(phone, otp);
         if (IsDevelopment) _logger.LogInformation("[DEV ONLY] OTP for {Phone}: {Otp}", phone, otp);
 
-        return ApiResponse<bool>.Ok(true, "OTP sent successfully");
+        return ApiResponse<bool>.Ok(true, onWhatsApp ? "OTP sent on WhatsApp" : "OTP sent successfully");
     }
 
     public async Task<ApiResponse<AuthResponse>> VerifyOtpAsync(VerifyOtpRequest request)
@@ -275,6 +282,7 @@ public class AuthService : IAuthService
             };
             _db.Users.Add(user);
             await _db.SaveChangesAsync();
+            _whatsApp.Welcome(user.Id);
         }
         else
         {

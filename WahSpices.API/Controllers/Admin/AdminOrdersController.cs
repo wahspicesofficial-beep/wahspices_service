@@ -192,12 +192,11 @@ public class AdminOrdersController : AdminBaseController
         await _db.SaveChangesAsync();
         await _invoices.SyncWithOrderAsync(order.Id, AdminName);   // invoice → Paid on COD delivery, Cancelled with the order
 
-        // Email the customer (queued — branded status template with tracker; never blocks or fails this request).
-        // SMS/WhatsApp gateways aren't configured.
+        // Tell the customer (queued, never blocks or fails this request): email when the address is deliverable,
+        // WhatsApp when it is set up — each channel checks its own preconditions.
         var notificationSent = EmailAddressRules.IsDeliverable(order.User?.Email);
-        if (notificationSent)
-            _orderEmails.StatusChanged(order.Id, newStatus, string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim(),
-                newStatus == OrderStatus.Cancelled ? CancelSource.Store : null);
+        _orderEmails.StatusChanged(order.Id, newStatus, string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim(),
+            newStatus == OrderStatus.Cancelled ? CancelSource.Store : null);
 
         return Ok(ApiResponse<object>.Ok(new
         {

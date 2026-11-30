@@ -96,6 +96,9 @@ public class AppDbContext : DbContext
     public DbSet<SalesOrderItem> SalesOrderItems => Set<SalesOrderItem>();
     public DbSet<SalesOrderBill> SalesOrderBills => Set<SalesOrderBill>();
     public DbSet<SalesArea> SalesAreas => Set<SalesArea>();
+    public DbSet<WaContact> WaContacts => Set<WaContact>();
+    public DbSet<WaMessage> WaMessages => Set<WaMessage>();
+    public DbSet<WaNotificationSetting> WaNotificationSettings => Set<WaNotificationSetting>();
     public DbSet<SalesAreaMember> SalesAreaMembers => Set<SalesAreaMember>();
     public DbSet<SiteSettings> SiteSettings => Set<SiteSettings>();
     public DbSet<BarcodeLog> BarcodeLogs => Set<BarcodeLog>();
@@ -381,6 +384,50 @@ public class AppDbContext : DbContext
             e.Property(x => x.TaxAmount).HasColumnType("decimal(10,2)");
             e.Property(x => x.LineTotal).HasColumnType("decimal(10,2)");
             e.HasOne(x => x.Product).WithMany().HasForeignKey(x => x.ProductId).IsRequired(false).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        // ── WhatsApp Business: chats, messages, notification settings ──
+        modelBuilder.Entity<WaContact>(e =>
+        {
+            e.Property(x => x.WaId).HasMaxLength(20);
+            e.Property(x => x.ProfileName).HasMaxLength(150);
+            e.Property(x => x.LastMessagePreview).HasMaxLength(200);
+            e.Property(x => x.LastDirection).HasMaxLength(4);
+            e.Property(x => x.Note).HasMaxLength(1000);
+            e.HasIndex(x => x.WaId).IsUnique();
+            e.HasIndex(x => x.LastMessageAt);
+            e.HasIndex(x => x.UserId);
+            e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.SetNull);
+        });
+        modelBuilder.Entity<WaMessage>(e =>
+        {
+            e.Property(x => x.Direction).HasMaxLength(4);
+            e.Property(x => x.WaMessageId).HasMaxLength(128);
+            e.Property(x => x.Type).HasMaxLength(20);
+            e.Property(x => x.Body).HasMaxLength(4096);
+            e.Property(x => x.MediaId).HasMaxLength(64);
+            e.Property(x => x.MediaMime).HasMaxLength(100);
+            e.Property(x => x.MediaFileName).HasMaxLength(255);
+            e.Property(x => x.MediaPath).HasMaxLength(300);
+            e.Property(x => x.TemplateName).HasMaxLength(512);
+            e.Property(x => x.Event).HasMaxLength(40);
+            e.Property(x => x.Status).HasMaxLength(12);
+            e.Property(x => x.Error).HasMaxLength(1000);
+            e.Property(x => x.ReplyToWaMessageId).HasMaxLength(128);
+            e.Property(x => x.Reaction).HasMaxLength(16);
+            e.Property(x => x.SentBy).HasMaxLength(100);
+            e.Property(x => x.Payload).HasMaxLength(4000);
+            e.HasIndex(x => x.WaMessageId);
+            e.HasIndex(x => new { x.ContactId, x.CreatedAt });
+            e.HasIndex(x => new { x.Event, x.CreatedAt });
+            e.HasOne(x => x.Contact).WithMany(c => c.Messages).HasForeignKey(x => x.ContactId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<WaNotificationSetting>(e =>
+        {
+            e.Property(x => x.Event).HasMaxLength(40);
+            e.Property(x => x.TemplateName).HasMaxLength(512);
+            e.Property(x => x.Language).HasMaxLength(10);
+            e.HasIndex(x => x.Event).IsUnique();
         });
 
         // ── Field sales areas ────────────────────────

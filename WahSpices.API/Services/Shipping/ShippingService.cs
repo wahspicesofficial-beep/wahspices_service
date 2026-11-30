@@ -372,7 +372,7 @@ public sealed class ShippingService(
             order.PaymentStatus = PaymentStatus.Paid;
         order.UpdatedAt = DateTime.UtcNow; order.UpdatedBy = by;
         db.OrderStatusHistories.Add(new OrderStatusHistory { OrderId = order.Id, Status = status, Note = note, UpdatedBy = by });
-        _pendingSideEffects.Add((order.Id, status, email && EmailAddressRules.IsDeliverable(order.User?.Email)));
+        _pendingSideEffects.Add((order.Id, status, email));   // each channel (email / WhatsApp) checks its own preconditions
     }
 
     private readonly List<(int orderId, OrderStatus status, bool email)> _pendingSideEffects = [];

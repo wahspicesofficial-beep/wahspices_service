@@ -47,6 +47,7 @@ public static class AdminModules
         ["Messages"]      = "Contact Messages",
         ["Billing"]       = "Billing & Invoice",
         ["GST"]           = "GST & Tax",
+        ["WhatsApp"]      = "WhatsApp",
     };
 
     public static string Label(string module) => Labels.TryGetValue(module, out var l) ? l : module;
