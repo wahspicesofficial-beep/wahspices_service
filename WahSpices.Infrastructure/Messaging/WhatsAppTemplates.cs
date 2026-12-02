@@ -96,10 +96,11 @@ public static class WaTemplateCatalog
             "Hi {{1}}, your order *{{2}}* is out for delivery today. 📦\n\nPlease keep your phone reachable so our delivery partner can contact you.",
             ["Priya", "WAH-10482"], Footer: Footer, Buttons: [Track]),
 
-        new(WaEvents.Delivered, "wah_order_delivered", "UTILITY", "Delivered",
-            "Order delivered — asks for feedback.",
-            "Hi {{1}}, your order *{{2}}* has been delivered. ✅\n\nWe hope you enjoy your masalas! We would love to hear your feedback.",
-            ["Priya", "WAH-10482"], Footer: Footer, Buttons: [new("URL", "Share feedback", Site + "/feedback")]),
+        // v2: purely transactional text — Meta filed the v1 "share your feedback" wording under MARKETING (≈7× the price).
+        new(WaEvents.Delivered, "wah_order_delivered_v2", "UTILITY", "Delivered",
+            "Order delivered — how to report a missing or damaged item.",
+            "Hi {{1}}, your order *{{2}}* has been delivered. ✅\n\nIf any item is missing or damaged, reply to this message within 48 hours and we will sort it out.",
+            ["Priya", "WAH-10482"], Footer: Footer, Buttons: [Track]),
 
         new(WaEvents.Cancelled, "wah_order_cancelled", "UTILITY", "Order cancelled",
             "Cancelled by the customer, the store or because the online payment was not completed.",
