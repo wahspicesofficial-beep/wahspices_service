@@ -182,6 +182,9 @@ public class InvoiceService : IInvoiceService
         var settings = await GetOrCreateSettingsAsync();
 
         // ── Stock validation before creating invoice (same inventory item on several rows is summed) ──
+        // N+1 guard: load every row the loop needs in ONE query; FindAsync below then hits the change tracker, not the DB.
+        var stockIds = request.Items!.Where(i => i.InventoryItemId.HasValue).Select(i => i.InventoryItemId!.Value).Distinct().ToList();
+        if (stockIds.Count > 0) await _db.InventoryItems.AsTracking().Where(i => stockIds.Contains(i.Id)).LoadAsync();
         foreach (var grp in request.Items!.Where(i => i.InventoryItemId.HasValue).GroupBy(i => i.InventoryItemId!.Value))
         {
             var inv = await _db.InventoryItems.FindAsync(grp.Key)
@@ -305,6 +308,8 @@ public class InvoiceService : IInvoiceService
         await _db.SaveChangesAsync();
 
         // ── Deduct stock after invoice is saved ──
+        var deductIds = invoice.LineItems.Where(l => l.InventoryItemId.HasValue).Select(l => l.InventoryItemId!.Value).Distinct().ToList();
+        if (deductIds.Count > 0) await _db.InventoryItems.AsTracking().Where(i => deductIds.Contains(i.Id)).LoadAsync();   // one query, not one per line
         foreach (var li in invoice.LineItems)
         {
             if (li.InventoryItemId.HasValue && li.Quantity > 0)
@@ -632,6 +637,8 @@ public class InvoiceService : IInvoiceService
         // ── Restore stock when invoice is cancelled ──
         if (newStatus == InvoiceStatus.Cancelled && inv.Status != InvoiceStatus.Cancelled)
         {
+            var restoreIds = inv.LineItems.Where(l => l.StockDeducted && !l.IsDeleted && l.InventoryItemId.HasValue).Select(l => l.InventoryItemId!.Value).Distinct().ToList();
+            if (restoreIds.Count > 0) await _db.InventoryItems.AsTracking().Where(i => restoreIds.Contains(i.Id)).LoadAsync();   // one query, not one per line
             foreach (var li in inv.LineItems.Where(l => l.StockDeducted && !l.IsDeleted))
             {
                 if (li.InventoryItemId.HasValue && li.Quantity > 0)

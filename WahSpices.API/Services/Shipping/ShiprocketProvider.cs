@@ -92,6 +92,10 @@ public sealed class ShiprocketProvider(IHttpClientFactory httpFactory, ILogger<S
             { throw new ShippingProviderException("Shiprocket did not answer in time. Please try again."); }
             catch (HttpRequestException ex)
             { throw new ShippingProviderException($"Could not reach Shiprocket ({ex.Message})."); }
+            catch (Polly.Timeout.TimeoutRejectedException)
+            { throw new ShippingProviderException("Shiprocket did not answer in time. Please try again."); }
+            catch (Polly.CircuitBreaker.BrokenCircuitException)
+            { throw new ShippingProviderException("Shiprocket is not responding right now — paused for a moment. Please try again shortly."); }
 
             using (res)
             {

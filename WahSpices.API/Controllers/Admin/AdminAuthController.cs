@@ -14,7 +14,6 @@ using WahSpices.Infrastructure.Data;
 using WahSpices.Infrastructure.Security;
 using WahSpices.Application.Common;
 using Microsoft.EntityFrameworkCore;
-using BCrypt.Net;
 using WahSpices.Domain.Entities;
 
 namespace WahSpices.API.Controllers.Admin;
@@ -34,7 +33,7 @@ public class AdminAuthController : ControllerBase
     private readonly AppDbContext _db;
     private readonly IConfiguration _config;
     private readonly ILogger<AdminAuthController> _logger;
-    private readonly IMemoryCache _cache;
+    private readonly ISharedState _cache;   // shared by all instances (DB-backed)
     private readonly AdminSecuritySettingsService _security;
 
     private const int MaxFailedAttempts = 5;
@@ -42,10 +41,10 @@ public class AdminAuthController : ControllerBase
     private const string GenericError   = "Invalid email or password.";
 
     // A real BCrypt hash so unknown e-mails cost the same time as real ones.
-    private static readonly string DummyBcrypt = BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString("N"));
+    private static readonly string DummyBcrypt = PasswordHashing.Dummy;   // Argon2id (same cost as a real verify)
 
     public AdminAuthController(AppDbContext db, IConfiguration config, ILogger<AdminAuthController> logger,
-                               IMemoryCache cache, AdminSecuritySettingsService security)
+                               ISharedState cache, AdminSecuritySettingsService security)
     {
         _db = db; _config = config; _logger = logger; _cache = cache; _security = security;
     }
@@ -74,12 +73,12 @@ public class AdminAuthController : ControllerBase
         {
             // Unknown e-mail: same BCrypt cost and the same lockout behaviour (tracked in memory) → no enumeration.
             var key = "admin-login-fail:" + email;
-            var state = _cache.Get<(int fails, DateTime? until)>(key);
+            var state = await _cache.GetAsync<(int fails, DateTime? until)>(key);
             if (state.until > DateTime.UtcNow) return LockedResult(state.until.Value);
-            BCrypt.Net.BCrypt.Verify(request.Password ?? "", DummyBcrypt);
+            PasswordHashing.Verify(request.Password ?? "", DummyBcrypt);
             state.fails++;
             if (state.fails >= MaxFailedAttempts) { state.until = DateTime.UtcNow.AddMinutes(LockoutMinutes); state.fails = 0; }
-            _cache.Set(key, state, TimeSpan.FromHours(1));
+            await _cache.SetAsync(key, state, TimeSpan.FromHours(1));
             return Unauthorized(ApiResponse<object>.Fail("INVALID_CREDENTIALS", GenericError));
         }
 
@@ -87,10 +86,15 @@ public class AdminAuthController : ControllerBase
         if (admin.IsLocked && admin.LockedUntil > DateTime.UtcNow)
             return LockedResult(admin.LockedUntil!.Value);
 
-        if (!BCrypt.Net.BCrypt.Verify(request.Password ?? "", admin.PasswordHash))
+        if (!PasswordHashing.Verify(request.Password ?? "", admin.PasswordHash))
         {
             await RegisterFailure(admin);
             return Unauthorized(ApiResponse<object>.Fail("INVALID_CREDENTIALS", GenericError));
+        }
+        if (PasswordHashing.NeedsRehash(admin.PasswordHash))
+        {
+            admin.PasswordHash = PasswordHashing.Hash(request.Password!);   // silent BCrypt → Argon2id upgrade
+            await _db.SaveChangesAsync();
         }
 
         // Correct password from here on — specific messages are fine.
@@ -170,7 +174,7 @@ public class AdminAuthController : ControllerBase
             return Unauthorized(ApiResponse<object>.Fail("INVALID_CODE", "Invalid or expired 2FA code."));
         }
 
-        if (!ConsumeTempToken(principal))
+        if (!await ConsumeTempToken(principal))
             return Unauthorized(ApiResponse<object>.Fail("INVALID_TOKEN", "Your sign-in step expired. Please sign in again."));
 
         if (admin.MustChangePassword)
@@ -214,13 +218,13 @@ public class AdminAuthController : ControllerBase
         var pwError = AdminAccessControlController.AdminPasswordError(newPassword, admin.Email, admin.Name);
         if (pwError != null)
             return BadRequest(ApiResponse<object>.Fail("WEAK_PASSWORD", pwError, "newPassword"));
-        if (BCrypt.Net.BCrypt.Verify(newPassword, admin.PasswordHash))
+        if (PasswordHashing.Verify(newPassword, admin.PasswordHash))
             return BadRequest(ApiResponse<object>.Fail("SAME_PASSWORD", "Choose a new password — it can't be the temporary one.", "newPassword"));
 
-        if (!ConsumeTempToken(principal))
+        if (!await ConsumeTempToken(principal))
             return Unauthorized(ApiResponse<object>.Fail("INVALID_TOKEN", "Your sign-in step expired. Please sign in again."));
 
-        admin.PasswordHash       = BCrypt.Net.BCrypt.HashPassword(newPassword);
+        admin.PasswordHash       = PasswordHashing.Hash(newPassword);
         admin.MustChangePassword = false;
         admin.UpdatedAt          = DateTime.UtcNow;
         await _db.SaveChangesAsync();
@@ -277,7 +281,7 @@ public class AdminAuthController : ControllerBase
             await RegisterFailure(admin);
             return BadRequest(ApiResponse<object>.Fail("INVALID_CODE", "Incorrect code. Try again."));
         }
-        if (!ConsumeTempToken(principal))
+        if (!await ConsumeTempToken(principal))
             return Unauthorized(ApiResponse<object>.Fail("INVALID_TOKEN", "Your sign-in step expired. Please sign in again."));
 
         admin.IsTwoFactorEnabled = true;
@@ -470,7 +474,7 @@ public class AdminAuthController : ControllerBase
         if ((await _security.GetAsync(_db)).Enforce2FA)
             return BadRequest(ApiResponse<object>.Fail("2FA_REQUIRED", "Two-factor authentication is required for all admins by the security policy."));
 
-        if (!BCrypt.Net.BCrypt.Verify(request.CurrentPassword ?? "", admin.PasswordHash))
+        if (!PasswordHashing.Verify(request.CurrentPassword ?? "", admin.PasswordHash))
             return BadRequest(ApiResponse<object>.Fail("WRONG_PASSWORD", "Password is incorrect."));
 
         admin.IsTwoFactorEnabled = false;
@@ -703,23 +707,18 @@ public class AdminAuthController : ControllerBase
             }, out _);
             if (p.FindFirst(purpose)?.Value != "true") return null;
             var jti = p.FindFirst(JwtRegisteredClaimNames.Jti)?.Value ?? p.FindFirst("jti")?.Value;
-            if (jti == null || _cache.TryGetValue("temp-used:" + jti, out _)) return null;   // already used
+            if (jti == null || _cache.Get<bool>("temp-used:" + jti)) return null;   // already used
             return p;
         }
         catch { return null; }
     }
 
     /// <summary>Login-step tokens are single use: mark as used after a successful step.</summary>
-    private bool ConsumeTempToken(ClaimsPrincipal p)
+    private async Task<bool> ConsumeTempToken(ClaimsPrincipal p)
     {
         var jti = p.FindFirst(JwtRegisteredClaimNames.Jti)?.Value ?? p.FindFirst("jti")?.Value;
         if (jti == null) return false;
-        lock (_cache)
-        {
-            if (_cache.TryGetValue("temp-used:" + jti, out _)) return false;
-            _cache.Set("temp-used:" + jti, true, TimeSpan.FromMinutes(15));
-        }
-        return true;
+        return await _cache.TryAddAsync("temp-used:" + jti, TimeSpan.FromMinutes(15));   // atomic across instances
     }
 
     private async Task WriteAuditLog(int adminId, string adminName, string action)

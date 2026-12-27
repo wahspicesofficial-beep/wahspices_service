@@ -19,10 +19,10 @@ public class OrdersController : ControllerBase
 {
     private readonly IOrderService _orderService;
     private readonly IReturnService _returnService;
-    private readonly IMemoryCache _cache;
+    private readonly WahSpices.Infrastructure.Data.ISharedState _cache;
     private readonly AppDbContext _db;
 
-    public OrdersController(IOrderService orderService, IReturnService returnService, IMemoryCache cache, AppDbContext db)
+    public OrdersController(IOrderService orderService, IReturnService returnService, WahSpices.Infrastructure.Data.ISharedState cache, AppDbContext db)
     {
         _orderService = orderService;
         _returnService = returnService;
@@ -99,13 +99,13 @@ public class OrdersController : ControllerBase
 
         var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
         var key = $"track-fail:{ip}";
-        var fails = _cache.GetOrCreate(key, e => { e.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15); return 0; });
+        var fails = await _cache.GetAsync<long>(key);
         if (fails >= 15)
             return StatusCode(429, ApiResponse<object>.Fail("TOO_MANY_ATTEMPTS", "Too many tracking attempts. Please wait 15 minutes and try again."));
 
         var result = await _orderService.TrackPublicAsync(orderNumber, who);
         if (result.Success) return Ok(result);
-        if (result.Error?.Code == "NOT_FOUND") _cache.Set(key, fails + 1, TimeSpan.FromMinutes(15));
+        if (result.Error?.Code == "NOT_FOUND") await _cache.IncrementAsync(key, TimeSpan.FromMinutes(15));
         return result.Error?.Code == "NOT_FOUND" ? NotFound(result) : BadRequest(result);
     }
 

@@ -12,7 +12,10 @@ public class UploadsGuardMiddleware
         { ".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".mp4", ".webm", ".mov", ".avi", ".mkv" };
 
     private readonly RequestDelegate _next;
-    public UploadsGuardMiddleware(RequestDelegate next) => _next = next;
+    private readonly IWebHostEnvironment _env;
+    public UploadsGuardMiddleware(RequestDelegate next, IWebHostEnvironment env) { _next = next; _env = env; }
+
+    private string WebRoot => _env.WebRootPath ?? Path.Combine(_env.ContentRootPath, "wwwroot");
 
     public Task InvokeAsync(HttpContext ctx)
     {
@@ -23,6 +26,20 @@ public class UploadsGuardMiddleware
             {
                 ctx.Response.StatusCode = StatusCodes.Status404NotFound;
                 return Task.CompletedTask;
+            }
+            // WebP negotiation: same URL, smaller bytes for browsers that accept image/webp (see Services/WebpImages.cs)
+            if (Services.WebpImages.IsConvertible(ext))
+            {
+                ctx.Response.Headers.Append("Vary", "Accept");
+                var accept = ctx.Request.Headers.Accept.ToString();
+                if (accept.Contains("image/webp", StringComparison.OrdinalIgnoreCase))
+                {
+                    var webpPath = Path.ChangeExtension(ctx.Request.Path.Value!, ".webp");
+                    var uploadsRoot = Path.GetFullPath(Path.Combine(WebRoot, "uploads")) + Path.DirectorySeparatorChar;
+                    var full = Path.GetFullPath(Path.Combine(WebRoot, webpPath.TrimStart('/').Replace('/', Path.DirectorySeparatorChar)));
+                    if (full.StartsWith(uploadsRoot, StringComparison.OrdinalIgnoreCase) && File.Exists(full))
+                        ctx.Request.Path = webpPath;   // UseStaticFiles serves the sibling (correct type, ETag, cache headers)
+                }
             }
             ctx.Response.OnStarting(() =>
             {

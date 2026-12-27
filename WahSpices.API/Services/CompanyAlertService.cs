@@ -21,9 +21,11 @@ public sealed class CompanyAlertService : BackgroundService
     private readonly ILogger<CompanyAlertService> _log;
     private DateTime _lastRunDay = DateTime.MinValue;
 
-    public CompanyAlertService(IServiceScopeFactory scopes, IConfiguration config, ILogger<CompanyAlertService> log)
+    private readonly WahSpices.Infrastructure.Data.IDistributedLock _locks;
+
+    public CompanyAlertService(IServiceScopeFactory scopes, IConfiguration config, ILogger<CompanyAlertService> log, WahSpices.Infrastructure.Data.IDistributedLock locks)
     {
-        _scopes = scopes; _config = config; _log = log;
+        _scopes = scopes; _config = config; _log = log; _locks = locks;
     }
 
     public static readonly Dictionary<string, (string Value, string Label)[]> MasterLists = new()
@@ -78,6 +80,9 @@ public sealed class CompanyAlertService : BackgroundService
             {
                 try
                 {
+                    // one instance sends the digest; the others skip (RunAsync logs what was sent, so the next check is a no-op)
+                    await using var lease = await _locks.TryAcquireAsync("company-alerts", stoppingToken);
+                    if (lease == null) { await Task.Delay(TimeSpan.FromMinutes(5), stoppingToken); continue; }
                     using var scope = _scopes.CreateScope();
                     var r = await RunAsync(scope.ServiceProvider, _config, _log, stoppingToken);
                     _lastRunDay = nowIst.Date;   // a failed send is retried next hour (nothing logged as sent)
@@ -99,13 +104,17 @@ public sealed class CompanyAlertService : BackgroundService
         var alerts = await CompanyFinance.CurrentAlertsAsync(db, today);
 
         var due = new List<(AlertItem Item, int Threshold)>();
+        // N+1 guard: every relevant log row in one query, matched in memory (was one query per alert)
+        var refIds = alerts.Select(a => a.Id).Distinct().ToList();
+        var logs = (await db.CompanyAlertLogs.AsNoTracking().Where(l => refIds.Contains(l.RefId) && !l.IsDeleted)
+                .Select(l => new { l.Kind, l.RefId, l.ExpiryDate, l.Threshold }).ToListAsync(ct))
+            .Select(l => (l.Kind, l.RefId, l.ExpiryDate.Date, l.Threshold)).ToHashSet();
         foreach (var a in alerts)
         {
             var t = CompanyFinance.CurrentThreshold(a.DaysLeft, a.ReminderDays);
             if (t == null) continue;
             var exp = a.ExpiryDate.Date;
-            var sent = await db.CompanyAlertLogs.AnyAsync(l => l.Kind == a.Kind && l.RefId == a.Id && l.ExpiryDate == exp && l.Threshold == t.Value && !l.IsDeleted, ct);
-            if (!sent) due.Add((a, t.Value));
+            if (!logs.Contains((a.Kind, a.Id, exp, t.Value))) due.Add((a, t.Value));
         }
         var lines = due.Select(d => new ComplianceAlertLine(d.Item.Kind, d.Item.Title, LabelFor(db, d.Item), d.Item.Number, d.Item.ExpiryDate, d.Item.DaysLeft)).ToList();
         if (due.Count == 0) return new(0, null, lines, "Nothing new to send.");

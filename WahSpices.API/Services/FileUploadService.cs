@@ -22,10 +22,13 @@ public class FileUploadService : IFileUploadService
     private const long MaxImageBytes = 10L * 1024 * 1024;   // 10 MB
     private const long MaxVideoBytes = 200L * 1024 * 1024;  // 200 MB
 
-    public FileUploadService(IWebHostEnvironment env, IHttpContextAccessor http)
+    private readonly ILogger<FileUploadService> _log;
+
+    public FileUploadService(IWebHostEnvironment env, IHttpContextAccessor http, ILogger<FileUploadService> log)
     {
         _env  = env;
         _http = http;
+        _log  = log;
     }
 
     private string WebRoot => _env.WebRootPath ?? Path.Combine(_env.ContentRootPath, "wwwroot");
@@ -71,6 +74,10 @@ public class FileUploadService : IFileUploadService
         await using (var stream = new FileStream(fullPath, FileMode.CreateNew, FileAccess.Write))
             await file.CopyToAsync(stream);
 
+        // Faster pages: a WebP copy served automatically to browsers that support it (original URL unchanged).
+        if (isImage && WebpImages.IsConvertible(fullPath))
+            await WebpImages.WriteSiblingAsync(fullPath, _log);
+
         var req      = _http.HttpContext?.Request;
         var baseUrl  = req != null ? $"{req.Scheme}://{req.Host}" : "";
         var relative = $"/uploads/{safe}/{fileName}";
@@ -95,5 +102,7 @@ public class FileUploadService : IFileUploadService
         var filePath = Path.GetFullPath(Path.Combine(WebRoot, relative.TrimStart('/').Replace('/', Path.DirectorySeparatorChar)));
         if (!filePath.StartsWith(uploadsRoot, StringComparison.OrdinalIgnoreCase)) return;
         if (File.Exists(filePath)) File.Delete(filePath);
+        var webp = WebpImages.SiblingPath(filePath);
+        if (WebpImages.IsConvertible(filePath) && File.Exists(webp)) File.Delete(webp);
     }
 }

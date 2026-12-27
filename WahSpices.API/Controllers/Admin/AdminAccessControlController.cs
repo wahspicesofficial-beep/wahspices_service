@@ -74,7 +74,7 @@ public class AdminAccessControlController : AdminBaseController
             Email        = request.Email.Trim().ToLower(),
             Role         = role.Name,
             AdminRoleId  = role.Id,
-            PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password),
+            PasswordHash = WahSpices.Infrastructure.Security.PasswordHashing.Hash(request.Password),
             IsActive     = true,
             MustChangePassword = true,   // the emailed password is temporary: first sign-in must replace it
         };
@@ -176,7 +176,7 @@ public class AdminAccessControlController : AdminBaseController
         var random  = System.Security.Cryptography.RandomNumberGenerator.GetBytes(12);
         var tempPwd = new string(random.Select(b => chars[b % chars.Length]).ToArray());
 
-        user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(tempPwd);
+        user.PasswordHash = WahSpices.Infrastructure.Security.PasswordHashing.Hash(tempPwd);
         user.MustChangePassword = true;   // temporary password: a new one is required at the next sign-in
         user.UpdatedAt    = DateTime.UtcNow;
         await WahSpices.API.Security.AdminSessionRevoker.RevokeAllAsync(_db, user, exceptSessionId: null);   // every session ends
@@ -210,15 +210,15 @@ public class AdminAccessControlController : AdminBaseController
         var user = await _db.AdminUsers.FindAsync(id);
         if (user == null) return NotFound();
 
-        if (!BCrypt.Net.BCrypt.Verify(request.CurrentPassword, user.PasswordHash))
+        if (!WahSpices.Infrastructure.Security.PasswordHashing.Verify(request.CurrentPassword, user.PasswordHash))
             return BadRequest(ApiResponse<object>.Fail("WRONG_PASSWORD", "Current password is incorrect."));
 
         var pwError = AdminPasswordError(request.NewPassword, user.Email, user.Name);
         if (pwError != null) return BadRequest(ApiResponse<object>.Fail("WEAK_PASSWORD", pwError, "newPassword"));
-        if (BCrypt.Net.BCrypt.Verify(request.NewPassword, user.PasswordHash))
+        if (WahSpices.Infrastructure.Security.PasswordHashing.Verify(request.NewPassword, user.PasswordHash))
             return BadRequest(ApiResponse<object>.Fail("WEAK_PASSWORD", "The new password must be different from the current one.", "newPassword"));
 
-        user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
+        user.PasswordHash = WahSpices.Infrastructure.Security.PasswordHashing.Hash(request.NewPassword);
         user.MustChangePassword = false;
         user.UpdatedAt    = DateTime.UtcNow;
         // other devices are signed out; this session stays

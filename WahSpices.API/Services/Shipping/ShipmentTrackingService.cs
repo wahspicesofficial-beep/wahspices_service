@@ -7,7 +7,7 @@ namespace WahSpices.API.Services.Shipping;
 /// Polls the provider for shipments that are still moving, so tracking keeps working even where webhooks
 /// can't reach us (local development, firewall). Interval per partner = TrackingPollMinutes (0 = webhooks only).
 /// </summary>
-public sealed class ShipmentTrackingService(IServiceScopeFactory scopes, ILogger<ShipmentTrackingService> logger) : BackgroundService
+public sealed class ShipmentTrackingService(IServiceScopeFactory scopes, ILogger<ShipmentTrackingService> logger, WahSpices.Infrastructure.Data.IDistributedLock locks) : BackgroundService
 {
     private static readonly TimeSpan Tick = TimeSpan.FromMinutes(10);
 
@@ -16,7 +16,11 @@ public sealed class ShipmentTrackingService(IServiceScopeFactory scopes, ILogger
         try { await Task.Delay(TimeSpan.FromMinutes(1), stop); } catch (OperationCanceledException) { return; }
         while (!stop.IsCancellationRequested)
         {
-            try { await PassAsync(stop); }
+            try
+            {
+                await using var lease = await locks.TryAcquireAsync("shipment-tracking", stop);   // one poller cluster-wide
+                if (lease != null) await PassAsync(stop);
+            }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
             catch (Exception ex) { logger.LogError(ex, "Shipment tracking pass failed"); }
             try { await Task.Delay(Tick, stop); } catch (OperationCanceledException) { return; }

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using WahSpices.Infrastructure.Data;
 using WahSpices.Infrastructure.Security;
+using WahSpices.API.Extensions;
 
 namespace WahSpices.API.Security;
 
@@ -16,7 +17,7 @@ public static class WahSecurityRegistration
         services.AddWahRateLimiting(config);
         services.AddSingleton<HumanProofService>();
         services.AddSingleton<AdminSecuritySettingsService>();
-        services.AddHttpClient("turnstile", c => c.Timeout = TimeSpan.FromSeconds(8));
+        services.AddHttpClient("turnstile").AddWahResilience("turnstile", TimeSpan.FromSeconds(8), config);
         services.AddSingleton<TurnstileVerifier>();
         return services;
     }

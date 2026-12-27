@@ -35,7 +35,7 @@ public class AuthService : IAuthService
     private readonly IConfiguration _config;
     private readonly ILogger<AuthService> _logger;
     private readonly IEmailComposer _emails;
-    private readonly IMemoryCache _cache;
+    private readonly WahSpices.Infrastructure.Data.ISharedState _cache;   // shared by all instances (DB-backed)
     private readonly WahSpices.Infrastructure.Messaging.IWhatsAppNotifier _whatsApp;
 
     private const string EmailVerifyPurpose = "email-verify";
@@ -45,7 +45,7 @@ public class AuthService : IAuthService
     private const string GenericLoginError = "Invalid email or password";
     private const string GenericSentMessage = "If this email can be used, we've sent a 6-digit code to it.";
 
-    public AuthService(AppDbContext db, IConfiguration config, ILogger<AuthService> logger, IEmailComposer emails, IMemoryCache cache,
+    public AuthService(AppDbContext db, IConfiguration config, ILogger<AuthService> logger, IEmailComposer emails, WahSpices.Infrastructure.Data.ISharedState cache,
         WahSpices.Infrastructure.Messaging.IWhatsAppNotifier whatsApp)
     {
         _whatsApp = whatsApp;
@@ -190,15 +190,15 @@ public class AuthService : IAuthService
 
         if (user == null)
         {
-            // Unknown e-mail: same work, same answers, same lockout schedule (kept in memory).
+            // Unknown e-mail: same work, same answers, same lockout schedule (kept in shared state).
             var key = "login-fail:" + email;
-            var state = _cache.Get<(int fails, DateTime? until)>(key);
+            var state = await _cache.GetAsync<(int fails, DateTime? until)>(key);
             if (state.until > DateTime.UtcNow) return LockedResponse(state.until.Value);
             VerifyPassword(password, DummyHash);
             state.fails++;
             var mins = LoginLockout.LockMinutes(state.fails);
             state.until = mins > 0 ? DateTime.UtcNow.AddMinutes(mins) : null;
-            _cache.Set(key, state, TimeSpan.FromHours(24));
+            await _cache.SetAsync(key, state, TimeSpan.FromHours(24));
             return mins > 0 ? LockedResponse(state.until!.Value) : ApiResponse<AuthResponse>.Fail("INVALID_CREDENTIALS", GenericLoginError);
         }
 
@@ -234,6 +234,8 @@ public class AuthService : IAuthService
 
         ResetLockout(user);
         user.LastLoginAt = DateTime.UtcNow;
+        if (WahSpices.Infrastructure.Security.PasswordHashing.NeedsRehash(user.PasswordHash))
+            user.PasswordHash = HashPassword(password);   // silent upgrade to Argon2id (saved with the session below)
         var auth = await IssueSessionAsync(user);
         return ApiResponse<AuthResponse>.Ok(auth, "Login successful");
     }
@@ -622,7 +624,7 @@ public class AuthService : IAuthService
         "Development", StringComparison.OrdinalIgnoreCase);
 
     // A valid PBKDF2 hash of a random string: unknown e-mails cost the same CPU as real ones.
-    private static readonly string DummyHash = HashPassword(Guid.NewGuid().ToString("N"));
+    private static readonly string DummyHash = WahSpices.Infrastructure.Security.PasswordHashing.Dummy;
 
     private static bool IsValidEmail(string email) =>
         email.Length is > 3 and <= 256 && System.Text.RegularExpressions.Regex.IsMatch(email, @"^[^@\s]+@[^@\s]+\.[^@\s]+$");
@@ -807,34 +809,9 @@ public class AuthService : IAuthService
     private AuthResponse BuildAuthResponse(User user, string token, string refresh) =>
         new(MapUserDto(user), token, refresh, AccessMinutes * 60);
 
-    private static string HashPassword(string password)
-    {
-        var salt = RandomNumberGenerator.GetBytes(16);
-        using var pbkdf2 = new Rfc2898DeriveBytes(password, salt, 100_000, HashAlgorithmName.SHA256);
-        var hash = pbkdf2.GetBytes(32);
-        var combined = new byte[48];
-        Buffer.BlockCopy(salt, 0, combined, 0, 16);
-        Buffer.BlockCopy(hash, 0, combined, 16, 32);
-        return Convert.ToBase64String(combined);
-    }
-
-    private static bool VerifyPassword(string password, string? hash)
-    {
-        if (string.IsNullOrEmpty(hash)) return false;
-        try
-        {
-            var combined = Convert.FromBase64String(hash);
-            if (combined.Length != 48) return false;
-            var salt = combined[..16];
-            var stored = combined[16..];
-            using var pbkdf2 = new Rfc2898DeriveBytes(password, salt, 100_000, HashAlgorithmName.SHA256);
-            var computed = pbkdf2.GetBytes(32);
-            return CryptographicOperations.FixedTimeEquals(stored, computed);
-        }
-        catch { return false; }
-    }
-
-
+    // Argon2id for new hashes; legacy PBKDF2 hashes still verify and are upgraded on the next successful login.
+    private static string HashPassword(string password) => WahSpices.Infrastructure.Security.PasswordHashing.Hash(password);
+    private static bool VerifyPassword(string password, string? hash) => WahSpices.Infrastructure.Security.PasswordHashing.Verify(password, hash);
 
     private static string MaskEmail(string email)
     {

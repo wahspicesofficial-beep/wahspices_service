@@ -185,16 +185,21 @@ public class AdminAttendanceController : AdminBaseController
         var bad = entries.FirstOrDefault(e => !Enum.TryParse<AttendanceStatus>(e.Status, true, out _));
         if (bad != null) return BadRequest(ApiResponse<object>.Fail("INVALID_STATUS", $"Invalid attendance status '{bad.Status}'."));
         var marked = 0;
+        // N+1 guard: employees + their existing records for these dates in two queries (was two per entry)
+        var empIds = entries.Select(e => e.EmployeeId).Distinct().ToList();
+        var dates = entries.Select(e => e.Date.Date).Distinct().ToList();
+        var emps = await _db.Employees.Where(e => empIds.Contains(e.Id) && !e.IsDeleted).ToDictionaryAsync(e => e.Id);
+        var records = (await _db.AttendanceRecords.Where(a => empIds.Contains(a.EmployeeId) && dates.Contains(a.Date) && !a.IsDeleted).ToListAsync())
+            .GroupBy(a => (a.EmployeeId, a.Date)).ToDictionary(g => g.Key, g => g.First());
         foreach (var entry in entries)
         {
-            var emp = await _db.Employees.FirstOrDefaultAsync(e => e.Id == entry.EmployeeId && !e.IsDeleted);
-            if (emp == null) continue;
+            if (!emps.TryGetValue(entry.EmployeeId, out var emp)) continue;
             var date = entry.Date.Date;
             var status = Enum.Parse<AttendanceStatus>(entry.Status, true);
             TimeSpan? inTime  = entry.InTime  != null && TimeSpan.TryParse(entry.InTime,  out var it)  ? it  : null;
             TimeSpan? outTime = entry.OutTime != null && TimeSpan.TryParse(entry.OutTime, out var ot) ? ot : null;
 
-            var existing = await _db.AttendanceRecords.FirstOrDefaultAsync(a => a.EmployeeId == emp.Id && a.Date == date && !a.IsDeleted);
+            records.TryGetValue((emp.Id, date), out var existing);
             if (existing != null)
             {
                 existing.Status = status; existing.InTime = inTime; existing.OutTime = outTime;
@@ -204,12 +209,14 @@ public class AdminAttendanceController : AdminBaseController
             }
             else
             {
-                _db.AttendanceRecords.Add(new AttendanceRecord {
+                var rec = new AttendanceRecord {
                     EmployeeId = emp.Id, Date = date, Status = status,
                     InTime = inTime, OutTime = outTime,
                     OvertimeHours = entry.OvertimeHours ?? 0,
                     Remark = entry.Remark, MarkedBy = AdminName, CreatedBy = AdminName
-                });
+                };
+                _db.AttendanceRecords.Add(rec);
+                records[(emp.Id, date)] = rec;   // same employee twice in one request → update, not a duplicate row
             }
             marked++;
         }
@@ -224,13 +231,25 @@ public class AdminAttendanceController : AdminBaseController
         if (badBulk != null) return BadRequest(ApiResponse<object>.Fail("INVALID_STATUS", $"Invalid attendance status '{badBulk.Status}'."));
         var date = request.Date.Date;
         var marked = 0;
+        if (request.Entries == null || request.Entries.Count == 0) return Ok(ApiResponse<object>.Ok(new { Date = date, Marked = 0 }));
+        // N+1 guard: two queries for the whole sheet (was two per employee)
+        var codes = request.Entries.Select(e => e.EmpId).Distinct().ToList();
+        var emps = (await _db.Employees.Where(e => codes.Contains(e.EmployeeId) && !e.IsDeleted).ToListAsync())
+            .GroupBy(e => e.EmployeeId).ToDictionary(g => g.Key, g => g.First());
+        var ids = emps.Values.Select(e => e.Id).ToList();
+        var records = (await _db.AttendanceRecords.Where(a => ids.Contains(a.EmployeeId) && a.Date == date && !a.IsDeleted).ToListAsync())
+            .GroupBy(a => a.EmployeeId).ToDictionary(g => g.Key, g => g.First());
         foreach (var entry in request.Entries)
         {
-            var emp = await _db.Employees.FirstOrDefaultAsync(e => e.EmployeeId == entry.EmpId && !e.IsDeleted);
-            if (emp == null) continue;
-            var existing = await _db.AttendanceRecords.FirstOrDefaultAsync(a => a.EmployeeId == emp.Id && a.Date == date && !a.IsDeleted);
+            if (!emps.TryGetValue(entry.EmpId, out var emp)) continue;
+            records.TryGetValue(emp.Id, out var existing);
             if (existing != null) { existing.Status = Enum.Parse<AttendanceStatus>(entry.Status, true); existing.Remark = entry.Reason; existing.UpdatedAt = DateTime.UtcNow; }
-            else { _db.AttendanceRecords.Add(new AttendanceRecord { EmployeeId = emp.Id, Date = date, Status = Enum.Parse<AttendanceStatus>(entry.Status, true), Remark = entry.Reason, MarkedBy = AdminName, CreatedBy = AdminName }); }
+            else
+            {
+                var rec = new AttendanceRecord { EmployeeId = emp.Id, Date = date, Status = Enum.Parse<AttendanceStatus>(entry.Status, true), Remark = entry.Reason, MarkedBy = AdminName, CreatedBy = AdminName };
+                _db.AttendanceRecords.Add(rec);
+                records[emp.Id] = rec;
+            }
             marked++;
         }
         await _db.SaveChangesAsync();

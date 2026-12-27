@@ -55,6 +55,15 @@ public class ExceptionMiddleware
             await WriteErrorAsync(context, ex.StatusCode, tooLarge ? "PAYLOAD_TOO_LARGE" : "BAD_REQUEST",
                 tooLarge ? "The request is too large." : "The request could not be read.");
         }
+        catch (Exception ex) when (WahSpices.API.Extensions.ResilienceExtensions.IsDependencyUnavailable(ex))
+        {
+            // A partner (payments / WhatsApp / courier) is down or its circuit breaker is open — fail fast with 503.
+            _logger.LogWarning("Dependency unavailable on {Method} {Path} [{CorrelationId}]: {Type} {Message}",
+                context.Request.Method, context.Request.Path, correlationId, ex.GetType().Name, ex.Message);
+            context.Response.OnStarting(() => { context.Response.Headers.RetryAfter = "30"; return Task.CompletedTask; });
+            await WriteErrorAsync(context, 503, "SERVICE_UNAVAILABLE",
+                "A partner service is temporarily unavailable. Please try again in a minute.");
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Unhandled exception on {Method} {Path} [{CorrelationId}]",

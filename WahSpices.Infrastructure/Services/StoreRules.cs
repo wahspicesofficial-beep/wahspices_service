@@ -125,6 +125,8 @@ public static class StoreRules
         if (deducted.Count == 0) return;
         if (await db.InventoryLedgers.AnyAsync(l => l.ReferenceId == reference && l.Type == StockAdjustmentType.Return))
             return;
+        var rowIds = deducted.Select(d => d.InventoryItemId).Distinct().ToList();
+        await db.InventoryItems.AsTracking().Where(i => rowIds.Contains(i.Id)).LoadAsync();   // N+1 guard: FindAsync below hits the tracker
         foreach (var (productId, qty) in Merge(lines))
         {
             if (qty <= 0) continue;

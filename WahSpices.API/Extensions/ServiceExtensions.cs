@@ -90,6 +90,8 @@ public static class ServiceExtensions
         // Module-level RBAC for every admin API: [RequireModule("Orders")] on controllers/actions,
         // checked against the DB (role permissions + per-user overrides) on each request.
         services.Configure<Microsoft.AspNetCore.Mvc.MvcOptions>(o => o.Filters.Add<ModulePermissionFilter>());
+        // page ≥ 1, limit ≤ 2000 on every list endpoint (Filters/PagingGuardFilter.cs)
+        services.Configure<Microsoft.AspNetCore.Mvc.MvcOptions>(o => o.Filters.Add<WahSpices.API.Filters.PagingGuardFilter>());
 
         return services;
     }

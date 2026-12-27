@@ -62,9 +62,12 @@ public sealed class HumanProofService
     private readonly ConcurrentDictionary<string, long> _used = new();
     private long _lastPurge;
 
-    public HumanProofService(IConfiguration config)
+    private readonly WahSpices.Infrastructure.Data.ISharedState _shared;
+
+    public HumanProofService(IConfiguration config, WahSpices.Infrastructure.Data.ISharedState shared)
     {
         _config = config;
+        _shared = shared;
         _key = SecretHash.DeriveKey(config, "human-proof", "Security:HumanProof:Secret");
         _ipKey = SecretHash.DeriveKey(config, "human-proof-ip", "Security:HumanProof:Secret");
     }
@@ -101,9 +104,19 @@ public sealed class HumanProofService
         return (token, SecretHash.Base64Url(payload[1..13]), d, LifetimeSeconds);
     }
 
-    /// <summary>Verifies "challenge:nonce". Returns null when valid (and consumes it), else an error code.</summary>
-    public string? Verify(string? header, string scope, string? ip)
+        /// <summary>Verifies "challenge:nonce" and consumes it cluster-wide. Null when valid, else an error code.</summary>
+    public async Task<string?> VerifyAsync(string? header, string scope, string? ip)
     {
+        var error = Verify(header, scope, ip, out var salt, out var exp);
+        if (error != null || salt == null) return error;
+        // single use across ALL instances (the in-process set above only covers this one)
+        var ttl = TimeSpan.FromSeconds(Math.Max(5, exp - DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 5));
+        return await _shared.TryAddAsync("pow:" + salt, ttl) ? null : "HUMAN_PROOF_REPLAYED";
+    }
+
+    private string? Verify(string? header, string scope, string? ip, out string? usedSalt, out long usedExp)
+    {
+        usedSalt = null; usedExp = 0;
         if (string.IsNullOrWhiteSpace(header) || header.Length > 200) return "HUMAN_PROOF_REQUIRED";
         var sep = header.LastIndexOf(':');
         if (sep <= 0) return "HUMAN_PROOF_INVALID";
@@ -135,6 +148,7 @@ public sealed class HumanProofService
 
         Purge(now);
         if (!_used.TryAdd(salt, exp)) return "HUMAN_PROOF_REPLAYED";   // single use
+        usedSalt = salt; usedExp = exp;
         return null;
     }
 
@@ -203,7 +217,7 @@ public sealed class RequireHumanProofAttribute(string scope) : Attribute, IAsync
         if (!svc.Enabled) return;
 
         var ip = ClientIp.Get(http);
-        var error = svc.Verify(http.Request.Headers[HumanProofService.HeaderName].FirstOrDefault(), Scope, ip);
+        var error = await svc.VerifyAsync(http.Request.Headers[HumanProofService.HeaderName].FirstOrDefault(), Scope, ip);
         if (error == null && svc.TurnstileSiteKey != null)
         {
             var ts = http.RequestServices.GetRequiredService<TurnstileVerifier>();

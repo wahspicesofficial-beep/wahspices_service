@@ -279,6 +279,8 @@ public static class PackingRules
         if (entry.Status == "Reversed") throw new PackingException("ALREADY_REVERSED", $"{entry.PackingNumber} was already reversed.");
         var short_ = new List<string>();
         var rows = new Dictionary<int, InventoryItem>();
+        var lineRowIds = entry.Lines.Where(l => !l.IsDeleted).Select(l => l.InventoryItemId).Distinct().ToList();
+        await db.InventoryItems.AsTracking().Where(i => lineRowIds.Contains(i.Id)).LoadAsync();   // N+1 guard
         foreach (var g in entry.Lines.Where(l => !l.IsDeleted).GroupBy(l => l.InventoryItemId))
         {
             var row = await db.InventoryItems.FindAsync(g.Key);

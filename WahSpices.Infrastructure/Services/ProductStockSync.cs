@@ -145,6 +145,9 @@ public static class ProductStockSync
         bool Active(InventoryItem i) => !i.IsDeleted && db.Entry(i).State != EntityState.Deleted;
 
         var manual = await GetManualOutOfStockAsync(db, ct);
+        // N+1 guard: products + variants in two queries; the FindAsync calls below are answered by the change tracker
+        if (productIds.Count > 0) await db.Products.AsTracking().Where(p => productIds.Contains(p.Id)).LoadAsync(ct);
+        if (variantIds.Count > 0) await db.ProductVariants.AsTracking().Where(v => variantIds.Contains(v.Id)).LoadAsync(ct);
         foreach (var pid in productIds)
         {
             var product = await db.Products.FindAsync(new object[] { pid }, ct);

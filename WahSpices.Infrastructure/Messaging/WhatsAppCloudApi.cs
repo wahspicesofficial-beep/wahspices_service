@@ -390,6 +390,10 @@ public sealed class WhatsAppCloudApi : IWhatsAppCloudApi
         {
             return new WaApiResult(false, 0, null, "Network error: " + ex.Message, 0, SendOutcomeKind.Transient);
         }
+        catch (Polly.ExecutionRejectedException ex)   // timeout or open circuit breaker
+        {
+            return new WaApiResult(false, 0, null, ex is Polly.CircuitBreaker.BrokenCircuitException ? "WhatsApp API unavailable (circuit open)" : "WhatsApp API timed out", 0, SendOutcomeKind.Transient);
+        }
     }
 
     /// <summary>Meta error codes: https://developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes</summary>

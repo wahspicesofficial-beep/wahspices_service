@@ -24,13 +24,13 @@ public class InvoicesController : ControllerBase
 {
     private readonly IInvoiceService _invoices;
     private readonly AppDbContext _db;
-    private readonly IMemoryCache _cache;
+    private readonly WahSpices.Infrastructure.Data.ISharedState _cache;
 
     private int? CustomerId =>
         User.Identity?.IsAuthenticated == true && User.FindFirst("admin_id") == null && User.IsInRole("Customer") &&
         int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 
-    public InvoicesController(IInvoiceService invoices, AppDbContext db, IMemoryCache cache)
+    public InvoicesController(IInvoiceService invoices, AppDbContext db, WahSpices.Infrastructure.Data.ISharedState cache)
     {
         _invoices = invoices;
         _db = db;
@@ -83,14 +83,14 @@ public class InvoicesController : ControllerBase
         {
             var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
             var key = $"invoice-fail:{ip}";
-            var fails = _cache.GetOrCreate(key, e => { e.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15); return 0; });
+            var fails = await _cache.GetAsync<long>(key);
             if (fails >= 10)
                 return StatusCode(429, ApiResponse<object>.Fail("TOO_MANY_ATTEMPTS", "Too many attempts. Please wait 15 minutes and try again."));
 
             allowed = inv != null && ContactMatches(contact, inv.CustomerPhone, inv.CustomerEmail);
             if (!allowed)
             {
-                _cache.Set(key, fails + 1, TimeSpan.FromMinutes(15));
+                await _cache.IncrementAsync(key, TimeSpan.FromMinutes(15));
                 return NotFoundResult();
             }
         }

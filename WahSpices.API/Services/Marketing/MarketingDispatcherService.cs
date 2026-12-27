@@ -30,9 +30,11 @@ public sealed class MarketingDispatcherService : BackgroundService
     private readonly ILogger<MarketingDispatcherService> _log;
     private DateTime _lastHousekeeping = DateTime.MinValue;
 
-    public MarketingDispatcherService(IServiceScopeFactory scopes, IConfiguration config, ILogger<MarketingDispatcherService> log)
+    private readonly WahSpices.Infrastructure.Data.IDistributedLock _locks;
+
+    public MarketingDispatcherService(IServiceScopeFactory scopes, IConfiguration config, ILogger<MarketingDispatcherService> log, WahSpices.Infrastructure.Data.IDistributedLock locks)
     {
-        _scopes = scopes; _config = config; _log = log;
+        _scopes = scopes; _config = config; _log = log; _locks = locks;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -43,13 +45,18 @@ public sealed class MarketingDispatcherService : BackgroundService
             return;
         }
         try { await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken); } catch (OperationCanceledException) { return; }
-        await RecoverAsync(stoppingToken);
+        // Recovery + every dispatch round run under one cluster lock: with several API instances only one sends at a
+        // time, and a starting instance can't reset rows another instance is sending right now.
+        await using (var startLease = await _locks.TryAcquireAsync("marketing-dispatcher", stoppingToken))
+            if (startLease != null) await RecoverAsync(stoppingToken);
 
         while (!stoppingToken.IsCancellationRequested)
         {
             var sleep = TimeSpan.FromSeconds(5);
             try
             {
+                await using var lease = await _locks.TryAcquireAsync("marketing-dispatcher", stoppingToken);
+                if (lease == null) { await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken); continue; }
                 if (DateTime.UtcNow - _lastHousekeeping > TimeSpan.FromSeconds(5))
                 {
                     await HousekeepingAsync(stoppingToken);

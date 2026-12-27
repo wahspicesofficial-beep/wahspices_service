@@ -165,6 +165,10 @@ public sealed class WhatsAppCloudSender : IWhatsAppSender
         {
             return new SendOutcome(SendOutcomeKind.Transient, "Network error: " + ex.Message);
         }
+        catch (Polly.ExecutionRejectedException ex)   // timeout or open circuit breaker → retried later by the queue
+        {
+            return new SendOutcome(SendOutcomeKind.Transient, ex is Polly.CircuitBreaker.BrokenCircuitException ? "WhatsApp API unavailable (circuit open)" : "WhatsApp API timed out");
+        }
     }
 
     // Template parameters may not contain new lines, tabs or more than 4 spaces in a row.

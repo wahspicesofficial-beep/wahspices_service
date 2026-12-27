@@ -343,6 +343,8 @@ public class AdminPurchaseController : AdminBaseController
 
             // ── Auto-update inventory ──
             int inventoryUpdated = 0;
+            var grnRowIds = grn.Items.Where(g => g.InventoryItemId.HasValue).Select(g => g.InventoryItemId!.Value).Distinct().ToList();
+            if (grnRowIds.Count > 0) await _db.InventoryItems.AsTracking().Where(i => grnRowIds.Contains(i.Id)).LoadAsync();   // N+1 guard
             foreach (var gi in grn.Items)
             {
                 if (gi.InventoryItemId.HasValue && gi.ReceivedQty > 0)

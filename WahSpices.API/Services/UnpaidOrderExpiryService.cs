@@ -15,8 +15,11 @@ public sealed class UnpaidOrderExpiryService : BackgroundService
     private readonly ILogger<UnpaidOrderExpiryService> _log;
     private readonly IOrderEmails _emails;
 
-    public UnpaidOrderExpiryService(IServiceScopeFactory scopes, IConfiguration config, ILogger<UnpaidOrderExpiryService> log, IOrderEmails emails)
+    private readonly WahSpices.Infrastructure.Data.IDistributedLock _locks;
+
+    public UnpaidOrderExpiryService(IServiceScopeFactory scopes, IConfiguration config, ILogger<UnpaidOrderExpiryService> log, IOrderEmails emails, WahSpices.Infrastructure.Data.IDistributedLock locks)
     {
+        _locks = locks;
         _emails = emails;
         _scopes = scopes;
         _config = config;
@@ -34,6 +37,8 @@ public sealed class UnpaidOrderExpiryService : BackgroundService
             {
                 try
                 {
+                    await using var lease = await _locks.TryAcquireAsync("unpaid-order-expiry", stoppingToken);   // one instance per round
+                    if (lease == null) { await Task.Delay(TimeSpan.FromSeconds(every), stoppingToken); continue; }
                     using var scope = _scopes.CreateScope();
                     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
                     var cancelled = await UnpaidOrderExpiry.RunAsync(db, TimeSpan.FromMinutes(minutes), _log, ct: stoppingToken);

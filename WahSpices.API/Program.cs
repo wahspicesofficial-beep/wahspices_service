@@ -15,6 +15,7 @@ builder.WebHost.ConfigureKestrel(options =>
     options.ListenAnyIP(builder.Configuration.GetValue<int?>("Port") ?? 5056);
     // options.ListenAnyIP(7237, o => o.UseHttps());  // HTTPS — uncomment if needed
 });
+builder.AddWahScaleOut();    // Brotli/Gzip, shared state + cluster lock, graceful drain (Extensions/ScaleOutExtensions.cs)
 builder.AddHttpSecurity();   // limits, CORS "AllowFrontend", HSTS, forwarded headers, abuse guard (Extensions/HttpSecurityExtensions.cs)
 
 // ── Serilog ──────────────────────────────────────────
@@ -44,7 +45,8 @@ builder.Services.AddSwagger();
 builder.Services.AddHealthChecks()
     .AddSqlServer(
         builder.Configuration.GetConnectionString("DefaultConnection")!,
-        name: "sqlserver");
+        name: "sqlserver",
+        tags: new[] { "ready" });
 
 // ── Dependency Injection — application services ──────────
 builder.Services.AddScoped<IAuthService, AuthService>();
@@ -70,7 +72,8 @@ builder.Services.AddSingleton<WahSpices.Infrastructure.Email.IOrderEmails, WahSp
 // ── WhatsApp Business (Meta Cloud API): notifications queue, chat inbox, webhook ──
 builder.Services.AddSingleton<WahSpices.Infrastructure.Messaging.IWhatsAppQueue, WahSpices.Infrastructure.Messaging.WhatsAppQueue>();
 builder.Services.AddSingleton<WahSpices.Infrastructure.Messaging.IWhatsAppNotifier, WahSpices.Infrastructure.Messaging.WhatsAppNotifier>();
-builder.Services.AddHttpClient<WahSpices.Infrastructure.Messaging.IWhatsAppCloudApi, WahSpices.Infrastructure.Messaging.WhatsAppCloudApi>(c => c.Timeout = TimeSpan.FromSeconds(60));
+builder.Services.AddHttpClient<WahSpices.Infrastructure.Messaging.IWhatsAppCloudApi, WahSpices.Infrastructure.Messaging.WhatsAppCloudApi>()
+    .AddWahResilience("whatsapp-api", TimeSpan.FromSeconds(60), builder.Configuration);
 builder.Services.AddSingleton(new WahSpices.Infrastructure.Messaging.WaMediaStore(Path.Combine(builder.Environment.ContentRootPath, "App_Data")));
 builder.Services.AddScoped<WahSpices.Infrastructure.Messaging.WhatsAppMessenger>();
 builder.Services.AddHostedService<WahSpices.API.Services.WhatsApp.WhatsAppDispatcher>();
@@ -78,6 +81,7 @@ builder.Services.AddScoped<WahSpices.Infrastructure.Email.IEmailComposer, WahSpi
 builder.Services.AddHostedService<EmailDispatcher>();
 builder.Services.AddScoped<ICategoryService, CategoryService>();
 builder.Services.AddScoped<IFileUploadService, FileUploadService>();
+builder.Services.AddHostedService<WahSpices.API.Services.WebpBackfillService>();   // WebP copies of existing uploads
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddSingleton<ReturnPhotoStore>();                     // return photos (App_Data, authenticated only)
 builder.Services.AddHostedService<UnpaidOrderExpiryService>();        // cancels unpaid online orders after Orders:UnpaidExpiryMinutes
@@ -93,10 +97,12 @@ builder.Services.AddSingleton<WahSpices.API.Services.Marketing.CampaignTypeLabel
 builder.Services.AddScoped<WahSpices.API.Services.Marketing.CampaignService>();
 builder.Services.AddScoped<WahSpices.API.Services.Marketing.CampaignContent>();
 builder.Services.AddScoped<WahSpices.API.Services.Marketing.BroadcastService>();
-builder.Services.AddHttpClient<WahSpices.Infrastructure.Messaging.IWhatsAppSender, WahSpices.Infrastructure.Messaging.WhatsAppCloudSender>(c => c.Timeout = TimeSpan.FromSeconds(20));
+builder.Services.AddHttpClient<WahSpices.Infrastructure.Messaging.IWhatsAppSender, WahSpices.Infrastructure.Messaging.WhatsAppCloudSender>()
+    .AddWahResilience("whatsapp-send", TimeSpan.FromSeconds(20), builder.Configuration);
 builder.Services.AddHostedService<WahSpices.API.Services.Marketing.MarketingDispatcherService>();   // drains campaign recipients under channel limits; schedules
 // ── Shipping aggregators (Shiprocket …): credentials & behaviour live in the DB (Admin → Shipping → Partners) ─
-builder.Services.AddHttpClient(WahSpices.API.Services.Shipping.ShiprocketProvider.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(30));
+builder.Services.AddHttpClient(WahSpices.API.Services.Shipping.ShiprocketProvider.HttpClientName)
+    .AddWahResilience("shiprocket", TimeSpan.FromSeconds(30), builder.Configuration);
 builder.Services.AddSingleton<WahSpices.API.Services.Shipping.IShippingProvider, WahSpices.API.Services.Shipping.ShiprocketProvider>();
 builder.Services.AddSingleton<WahSpices.API.Services.Shipping.ShippingProviderRegistry>();
 builder.Services.AddScoped<WahSpices.API.Services.Shipping.ShippingService>();
@@ -123,13 +129,14 @@ builder.Services.AddHttpClient<IPaymentService, PaymentService>(client =>
         new System.Net.Http.Headers.AuthenticationHeaderValue("Basic", credentials);
     client.DefaultRequestHeaders.Accept.Add(
         new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("application/json"));
-});
+}).AddWahResilience("razorpay", TimeSpan.FromSeconds(20), builder.Configuration);
 
 var app = builder.Build();
 
 // ── Middleware Pipeline ───────────────────────────────
 app.UseMiddleware<WahSpices.API.Security.ProxyClientIpMiddleware>();   // real visitor IP behind the website's /api proxy (shared secret)
 app.UseHttpSecurity();                      // security headers, method/body limits, HSTS+HTTPS (prod), abuse guard
+app.UseWahCompression();                    // Brotli / Gzip (not on auth endpoints)
 app.UseMiddleware<ExceptionMiddleware>();   // catches all exceptions
 
 if (app.SwaggerEnabled())   // Development only (or Security:SwaggerEnabled=true)
@@ -158,7 +165,7 @@ app.MapHub<WahSpices.API.Hubs.NotificationsHub>(WahSpices.API.Hubs.Notifications
     o.CloseOnAuthenticationExpiration = true;   // 15-min access token expires → client reconnects with a refreshed one
     o.Transports = Microsoft.AspNetCore.Http.Connections.HttpTransportType.WebSockets | Microsoft.AspNetCore.Http.Connections.HttpTransportType.LongPolling;
 }).RequireCors(WahSpices.API.Extensions.HttpSecurityExtensions.CorsPolicyName);
-app.MapHealthChecks("/health", app.HealthCheckOptions());
+app.MapWahHealth();   // /health, /health/live, /health/ready (load-balancer probes)
 
 // ── Print all URLs Kestrel is listening on ───────────
 app.Lifetime.ApplicationStarted.Register(() =>
@@ -193,6 +200,10 @@ using (var scope = app.Services.CreateScope())
     var db     = scope.ServiceProvider.GetRequiredService<WahSpices.Infrastructure.Data.AppDbContext>();
     var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("DbInitializer");
     WahSpices.Infrastructure.Data.DbInitializer.EnsureTables(db, logger);
+    // Shared state table (lockouts / OTP throttles / single-use tokens shared by every instance). Needs CREATE TABLE
+    // permission; on the live DB run AddScaleOut.sql once instead — until then state falls back to process memory.
+    try { Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.ExecuteSqlRaw(db.Database, WahSpices.Infrastructure.Data.SharedState.CreateTableSql); }
+    catch (Exception ex) { logger.LogWarning("SharedState table not created ({Message}) — run AddScaleOut.sql", ex.Message); }
     WahSpices.Infrastructure.Data.MasterDataSeeder.Seed(db, logger);
     WahSpices.Infrastructure.Data.HsnSeeder.Seed(db, logger);   // spice & masala HSN codes, first run only
     WahSpices.Infrastructure.Security.EncryptedFieldsBackfill.Run(db, logger);   // encrypt legacy plaintext / re-key
