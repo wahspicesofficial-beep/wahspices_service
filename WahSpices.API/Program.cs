@@ -81,7 +81,11 @@ builder.Services.AddScoped<WahSpices.Infrastructure.Email.IEmailComposer, WahSpi
 builder.Services.AddHostedService<EmailDispatcher>();
 builder.Services.AddScoped<ICategoryService, CategoryService>();
 builder.Services.AddScoped<IFileUploadService, FileUploadService>();
-builder.Services.AddHostedService<WahSpices.API.Services.WebpBackfillService>();   // WebP copies of existing uploads
+builder.Services.AddHostedService<WahSpices.API.Services.WebpBackfillService>();
+// Live catalog: product price / stock changes pushed to every open shop page (/hubs/catalog)
+builder.Services.AddSingleton<WahSpices.API.Services.CatalogBroadcaster>();
+builder.Services.AddSingleton<WahSpices.Infrastructure.Services.ICatalogChangeSink>(sp => sp.GetRequiredService<WahSpices.API.Services.CatalogBroadcaster>());
+builder.Services.AddHostedService(sp => sp.GetRequiredService<WahSpices.API.Services.CatalogBroadcaster>());   // WebP copies of existing uploads
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddSingleton<ReturnPhotoStore>();                     // return photos (App_Data, authenticated only)
 builder.Services.AddHostedService<UnpaidOrderExpiryService>();        // cancels unpaid online orders after Orders:UnpaidExpiryMinutes
@@ -163,6 +167,10 @@ app.MapControllers();
 app.MapHub<WahSpices.API.Hubs.NotificationsHub>(WahSpices.API.Hubs.NotificationsHub.Path, o =>
 {
     o.CloseOnAuthenticationExpiration = true;   // 15-min access token expires → client reconnects with a refreshed one
+    o.Transports = Microsoft.AspNetCore.Http.Connections.HttpTransportType.WebSockets | Microsoft.AspNetCore.Http.Connections.HttpTransportType.LongPolling;
+}).RequireCors(WahSpices.API.Extensions.HttpSecurityExtensions.CorsPolicyName);
+app.MapHub<WahSpices.API.Hubs.CatalogHub>(WahSpices.API.Hubs.CatalogHub.Path, o =>
+{
     o.Transports = Microsoft.AspNetCore.Http.Connections.HttpTransportType.WebSockets | Microsoft.AspNetCore.Http.Connections.HttpTransportType.LongPolling;
 }).RequireCors(WahSpices.API.Extensions.HttpSecurityExtensions.CorsPolicyName);
 app.MapWahHealth();   // /health, /health/live, /health/ready (load-balancer probes)

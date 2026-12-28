@@ -12,7 +12,7 @@ public static class ServiceExtensions
     // ── SQL Server + EF Core ─────────────────────────
     public static IServiceCollection AddDatabase(this IServiceCollection services, IConfiguration config)
     {
-        services.AddDbContext<AppDbContext>(opt =>
+        services.AddDbContext<AppDbContext>((sp, opt) =>
             opt.UseSqlServer(
                 config.GetConnectionString("DefaultConnection"),
                 sql =>
@@ -20,7 +20,10 @@ public static class ServiceExtensions
                     sql.CommandTimeout(60);
                     sql.EnableRetryOnFailure(3);
                 }
-            ).AddInterceptors(new WahSpices.Infrastructure.Services.StockSyncInterceptor())); // keeps Product.InStock in sync with inventory
+            ).AddInterceptors(
+                new WahSpices.Infrastructure.Services.StockSyncInterceptor(),   // keeps Product.InStock in sync with inventory
+                // after StockSync: live price / stock pushes to shoppers (Services/CatalogBroadcaster.cs)
+                new WahSpices.Infrastructure.Services.CatalogChangeInterceptor(sp.GetRequiredService<WahSpices.Infrastructure.Services.ICatalogChangeSink>())));
         return services;
     }
 

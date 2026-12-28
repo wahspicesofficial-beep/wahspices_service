@@ -540,7 +540,8 @@ public class ProductService : IProductService, IAdminProductService
             .ToList();
 
     // ── Mapping ───────────────────────────────────────────────────────────
-    private static ProductDto MapDto(Product p) =>
+    // public: also used by the live catalog broadcaster so pushed products have exactly the API shape
+    public static ProductDto MapDto(Product p) =>
         new(p.Id, p.Name, p.Slug, p.Description, p.CategorySlug,
             p.State, p.StateLabel, p.StateColor, p.Price, p.Mrp,
             p.Mrp > 0 ? Math.Round((p.Mrp - p.Price) / p.Mrp * 100, 0) : 0,
