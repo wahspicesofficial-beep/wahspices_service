@@ -47,7 +47,7 @@ public class OrderService : IOrderService
         var ids = items.Select(i => i.ProductId).Distinct().ToList();
         var products = await _db.Products.AsNoTracking()
             .Include(p => p.Variants)
-            .Where(p => ids.Contains(p.Id) && !p.IsDeleted)
+            .Where(p => ids.Contains(p.Id) && !p.IsDeleted && !p.IsDraft)   // unpublished products can't be bought by id
             .ToDictionaryAsync(p => p.Id);
         var stock = await StoreRules.StockByProductAsync(_db, ids);
         var wanted = items.GroupBy(i => i.ProductId).ToDictionary(g => g.Key, g => g.Sum(x => Math.Max(0, x.Quantity)));
@@ -89,7 +89,13 @@ public class OrderService : IOrderService
             if (error == null && stock.TryGetValue(p.Id, out var have) && have < wanted[p.Id])
                 error = have <= 0 ? $"{p.Name} is out of stock" : $"Only {have} unit(s) of {p.Name} left in stock";
 
+            // Price ALWAYS comes from the database (the request carries only product / variant / quantity).
             var price = variant?.Price ?? p.Price;
+            if (error == null && price <= 0)
+            {
+                error = $"{p.Name} is not available right now";
+                _logger.LogWarning("Product {ProductId} variant {VariantId} has price {Price} — blocked from checkout", p.Id, variant?.Id, price);
+            }
             var mrp = Math.Max(variant?.Mrp ?? p.Mrp, price);
             var weight = variant?.Weight ?? p.Weight;
             var qty = Math.Max(0, i.Quantity);
@@ -177,12 +183,19 @@ public class OrderService : IOrderService
 
         if (request.Items == null || request.Items.Count == 0)
             return ApiResponse<PlaceOrderResponse>.Fail("EMPTY_CART", "Your cart is empty");
+        if (request.Items.Count > 50)
+            return ApiResponse<PlaceOrderResponse>.Fail("VALIDATION_ERROR", "Too many items in one order");
 
         var priced = await PriceAsync(request.Items, request.CouponCode);
         if (priced.FirstError != null)
             return ApiResponse<PlaceOrderResponse>.Fail("ITEM_UNAVAILABLE", priced.FirstError);
         if (!string.IsNullOrWhiteSpace(request.CouponCode) && priced.CouponError != null)
             return ApiResponse<PlaceOrderResponse>.Fail("INVALID_COUPON", priced.CouponError);
+        if (priced.Items.Count == 0 || priced.GrandTotal < 1m)
+        {
+            _logger.LogWarning("Order by user {UserId} blocked: server total ₹{Total} is below the minimum", userId, priced.GrandTotal);
+            return ApiResponse<PlaceOrderResponse>.Fail("INVALID_TOTAL", "This order can't be placed. Please review your cart.");
+        }
         if (request.ExpectedTotal.HasValue && Math.Abs(request.ExpectedTotal.Value - priced.GrandTotal) > 0.5m)
             return ApiResponse<PlaceOrderResponse>.Fail("PRICE_CHANGED",
                 $"Prices or delivery charges have changed. Your new total is ₹{priced.GrandTotal:0.##} — please review and place the order again.");
@@ -219,7 +232,6 @@ public class OrderService : IOrderService
             UpdatedBy = by
         });
         _db.Orders.Add(order);
-        if (priced.Coupon != null) priced.Coupon.UsedCount++;
 
         // Stock is reserved at placement (restored on cancel / return received)
         await StoreRules.DeductForOrderAsync(_db, orderNumber, priced.Items.Select(i => (i.ProductId, i.Quantity)), by);
@@ -227,7 +239,30 @@ public class OrderService : IOrderService
         var cartItems = await _db.CartItems.Where(c => c.UserId == userId && !c.IsDeleted).ToListAsync();
         cartItems.ForEach(c => c.IsDeleted = true);
 
-        await _db.SaveChangesAsync();
+        // One transaction: claim a coupon use ATOMICALLY (UPDATE … WHERE UsedCount < MaxUses — two parallel orders
+        // can't both take the last use) and save the order. If the claim fails nothing is written.
+        var strategy = _db.Database.CreateExecutionStrategy();
+        var couponOk = await strategy.ExecuteAsync(async () =>
+        {
+            await using var tx = await _db.Database.BeginTransactionAsync();
+            if (priced.Coupon != null)
+            {
+                var couponId = priced.Coupon.Id;
+                var now = DateTime.UtcNow;
+                var claimed = await _db.Coupons
+                    .Where(c => c.Id == couponId && c.IsActive && !c.IsDeleted
+                                && (c.ExpiresAt == null || c.ExpiresAt > now)
+                                && (c.MaxUses == null || c.UsedCount < c.MaxUses))
+                    .ExecuteUpdateAsync(u => u.SetProperty(c => c.UsedCount, c => c.UsedCount + 1));
+                if (claimed == 0) { await tx.RollbackAsync(); return false; }
+            }
+            await _db.SaveChangesAsync();
+            await tx.CommitAsync();
+            return true;
+        });
+        if (!couponOk)
+            return ApiResponse<PlaceOrderResponse>.Fail("INVALID_COUPON",
+                $"Coupon {priced.Coupon!.Code} has just reached its usage limit. Remove it and place the order again.");
 
         _logger.LogInformation("Order {Number} placed by user {UserId}, total ₹{Total}", orderNumber, userId, priced.GrandTotal);
         // Cash on Delivery: the tax invoice is issued now (online orders get theirs when the payment succeeds),

@@ -87,7 +87,9 @@ public class PaymentService : IPaymentService
         }
 
         // Create Razorpay order via REST API
-        var amountInPaise = (long)(order.GrandTotal * 100);
+        var amountInPaise = ToPaise(order.GrandTotal);   // server-side total from the DB — never from the client
+        if (amountInPaise < 100)
+            throw new AppException("This order can't be paid online. Please contact support.", 400, "INVALID_AMOUNT");
         var payload = new
         {
             amount = amountInPaise,
@@ -145,11 +147,19 @@ public class PaymentService : IPaymentService
 
         if (payment.Order.UserId != userId)
             throw AppException.Forbidden();
+        // Ids go into the Razorpay API URL below — accept only their real shape
+        if (string.IsNullOrEmpty(request.RazorpayPaymentId) || !System.Text.RegularExpressions.Regex.IsMatch(request.RazorpayPaymentId, @"^pay_[A-Za-z0-9]{6,40}$"))
+            throw new AppException("Invalid payment reference.", 400, "INVALID_PAYMENT");
 
         // HMAC-SHA256 verification
         var expectedSignature = ComputeHmac($"{request.RazorpayOrderId}|{request.RazorpayPaymentId}", KeySecret);
 
-        if (!string.Equals(expectedSignature, request.RazorpaySignature, StringComparison.OrdinalIgnoreCase))
+        // constant-time compare (no timing hints about how much of a forged signature was right)
+        var sigOk = !string.IsNullOrEmpty(request.RazorpaySignature)
+            && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                Encoding.ASCII.GetBytes(expectedSignature.ToLowerInvariant()),
+                Encoding.ASCII.GetBytes(request.RazorpaySignature.Trim().ToLowerInvariant()));
+        if (!sigOk)
         {
             var alreadyFailed = payment.Status == PaymentStatus.Failed;
             payment.Status = PaymentStatus.Failed;
@@ -165,6 +175,28 @@ public class PaymentService : IPaymentService
 
             return new VerifyPaymentResponse(false, "Payment verification failed", payment.OrderId,
                 payment.Order.OrderNumber, PaymentStatus.Failed);
+        }
+
+        // Signature proves Razorpay issued this payment for this Razorpay order. Defence in depth: ask Razorpay what was
+        // actually paid and refuse to confirm unless it is THIS order, in INR, for exactly the order's total (and
+        // captured — an authorised payment is captured here).
+        var check = await ConfirmWithRazorpayAsync(request.RazorpayPaymentId!, payment);
+        if (check is GatewayCheck.Mismatch or GatewayCheck.NotPaid)
+        {
+            var alreadyFailed = payment.Status == PaymentStatus.Failed;
+            payment.RazorpayPaymentId = request.RazorpayPaymentId;
+            payment.Status = PaymentStatus.Failed;
+            payment.ErrorCode = check == GatewayCheck.Mismatch ? "AMOUNT_MISMATCH" : "NOT_CAPTURED";
+            payment.ErrorDescription = check == GatewayCheck.Mismatch
+                ? "Razorpay payment does not match this order (amount / currency / order id)"
+                : "Razorpay reports the payment as not completed";
+            payment.UpdatedAt = DateTime.UtcNow;
+            payment.Order.PaymentStatus = PaymentStatus.Failed;
+            payment.Order.UpdatedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync();
+            if (!alreadyFailed && payment.Order.Status != OrderStatus.Cancelled) _emails.PaymentFailed(payment.OrderId);
+            return new VerifyPaymentResponse(false, "We couldn't confirm this payment. If money was deducted it will be refunded automatically.",
+                payment.OrderId, payment.Order.OrderNumber, PaymentStatus.Failed);
         }
 
         // Paid after the order was auto-cancelled (payment window expired → stock already released):
@@ -440,6 +472,66 @@ public class PaymentService : IPaymentService
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────
+    private static long ToPaise(decimal rupees) => (long)Math.Round(rupees * 100m, 0, MidpointRounding.AwayFromZero);
+
+    private enum GatewayCheck { Ok, Mismatch, NotPaid, Unavailable }
+
+    /// <summary>
+    /// GET /payments/{id} from Razorpay and compare with OUR records: same Razorpay order id, INR, amount equal to the
+    /// payment's (= order's) total. "authorized" is captured for exactly that amount. Network / API trouble →
+    /// Unavailable (the HMAC signature already binds the payment to our server-created order, so the order is still
+    /// confirmed, and the gap is logged for reconciliation).
+    /// </summary>
+    private async Task<GatewayCheck> ConfirmWithRazorpayAsync(string paymentId, Payment payment)
+    {
+        var expected = ToPaise(payment.Amount);
+        if (expected != ToPaise(payment.Order.GrandTotal))
+        {
+            _logger.LogError("Payment {PaymentId}: stored amount ₹{Amount} differs from order {Order} total ₹{Total}", payment.Id, payment.Amount, payment.Order.OrderNumber, payment.Order.GrandTotal);
+            return GatewayCheck.Mismatch;
+        }
+        try
+        {
+            using var res = await _http.GetAsync($"payments/{Uri.EscapeDataString(paymentId)}");
+            if (!res.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("Razorpay payment lookup {PaymentId} returned {Status}", paymentId, (int)res.StatusCode);
+                return res.StatusCode == System.Net.HttpStatusCode.BadRequest || res.StatusCode == System.Net.HttpStatusCode.NotFound
+                    ? GatewayCheck.Mismatch : GatewayCheck.Unavailable;
+            }
+            var p = JsonDocument.Parse(await res.Content.ReadAsStringAsync()).RootElement;
+            var amount = p.TryGetProperty("amount", out var a) && a.TryGetInt64(out var av) ? av : -1;
+            var currency = p.TryGetProperty("currency", out var c) ? c.GetString() : null;
+            var orderId = p.TryGetProperty("order_id", out var o) ? o.GetString() : null;
+            var status = p.TryGetProperty("status", out var st) ? st.GetString() : null;
+
+            if (amount != expected || !string.Equals(currency, "INR", StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(orderId, payment.RazorpayOrderId, StringComparison.Ordinal))
+            {
+                _logger.LogCritical("PAYMENT MISMATCH order {Order}: Razorpay says {Amount} {Currency} for {RzpOrder}, expected {Expected} INR for {OurRzpOrder}",
+                    payment.Order.OrderNumber, amount, currency, orderId, expected, payment.RazorpayOrderId);
+                return GatewayCheck.Mismatch;
+            }
+            if (status == "captured") return GatewayCheck.Ok;
+            if (status == "authorized")
+            {
+                var body = new StringContent(JsonSerializer.Serialize(new { amount = expected, currency = "INR" }), Encoding.UTF8, "application/json");
+                using var cap = await _http.PostAsync($"payments/{Uri.EscapeDataString(paymentId)}/capture", body);
+                if (cap.IsSuccessStatusCode) return GatewayCheck.Ok;
+                _logger.LogWarning("Razorpay capture of {PaymentId} failed: {Status}", paymentId, (int)cap.StatusCode);
+                return GatewayCheck.Unavailable;
+            }
+            _logger.LogWarning("Razorpay payment {PaymentId} has status {Status} — not confirming order {Order}", paymentId, status, payment.Order.OrderNumber);
+            return GatewayCheck.NotPaid;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException
+                                   || ex.GetType().Namespace?.StartsWith("Polly") == true)
+        {
+            _logger.LogWarning(ex, "Razorpay payment lookup {PaymentId} unavailable — relying on the verified signature", paymentId);
+            return GatewayCheck.Unavailable;
+        }
+    }
+
     private static string ComputeHmac(string message, string secret)
     {
         var key = Encoding.UTF8.GetBytes(secret);
@@ -452,7 +544,7 @@ public class PaymentService : IPaymentService
         new(
             payment.RazorpayOrderId,
             order.GrandTotal,
-            (long)(order.GrandTotal * 100),
+            ToPaise(order.GrandTotal),
             "INR",
             KeyId,
             order.OrderNumber,
