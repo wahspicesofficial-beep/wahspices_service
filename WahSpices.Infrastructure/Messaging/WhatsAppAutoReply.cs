@@ -36,25 +36,25 @@ public sealed class WaAutoReplyConfig
         Welcome = new WaWelcomeConfig
         {
             Enabled = true,
-            Text = "Namaste {name} 🙏\n*WAH! Spices* mein aapka swagat hai!\n99.99% pure, freshly ground masale — free delivery ₹499 se upar.\n\nNeeche se chuniye ya apna sawaal likhiye, hamari team jaldi reply karegi.",
+            Text = "Hello {name} 🙏\nWelcome to *WAH! Spices*!\n99.99% pure, freshly ground spices — free delivery on orders above ₹499.\n\nChoose an option below or type your question, and our team will reply soon.",
             Trigger = "gap", GapHours = 24, ButtonMode = "reply",
             Buttons = new()
             {
-                new() { Title = "🛒 Order karna hai", Reply = "Aap seedha website se order kar sakte hain 👉 https://www.wahspices.in/products\nYa yahin product ka naam aur quantity likh dijiye, hum order bana denge." },
-                new() { Title = "📦 Order track karo", Reply = "Apna order number (jaise WAH-12345) yahan bhejiye, hum status bata denge.\nYa yahan check kijiye 👉 https://www.wahspices.in/track-order" },
-                new() { Title = "📞 Baat karni hai", Reply = "Zaroor! Apna sawaal yahan likhiye, hamari team jaldi aapse baat karegi. 🙏" },
+                new() { Title = "🛒 Place an order", Reply = "You can order directly on our website 👉 https://www.wahspices.in/products\nOr just type the product name and quantity here, and we will place the order for you." },
+                new() { Title = "📦 Track my order", Reply = "Send us your order number (e.g. WAH-12345) and we will share its status.\nOr check it here 👉 https://www.wahspices.in/track-order" },
+                new() { Title = "📞 Talk to us", Reply = "Sure! Type your question here and our team will get back to you shortly. 🙏" },
             },
             UrlTitle = "Shop now", Url = "https://www.wahspices.in",
         },
         OfficeHours = new WaOfficeHoursConfig
         {
             Enabled = false, Days = new() { 1, 2, 3, 4, 5, 6 }, Open = "10:00", Close = "19:00", GapHours = 12,
-            AwayText = "Namaste {name} 🙏 Abhi hamara office band hai (Mon–Sat, 10 AM – 7 PM).\nAapka message mil gaya hai — hum kal subah jaldi reply karenge.\nTab tak aap https://www.wahspices.in par order kar sakte hain.",
+            AwayText = "Hello {name} 🙏 Our office is closed right now (Mon–Sat, 10 AM – 7 PM).\nWe have received your message and will reply first thing tomorrow morning.\nMeanwhile, you can order on https://www.wahspices.in",
         },
         Keywords = new()
         {
-            new() { Enabled = true, Words = "price, rate, kitne ka, price list", Match = "contains", Reply = "Saare products aur prices yahan dekhiye 👉 https://www.wahspices.in/products\n₹499 se upar free delivery! 🚚" },
-            new() { Enabled = true, Words = "track, status, kab aayega, where is my order", Match = "contains", Reply = "Apna order number (jaise WAH-12345) bhejiye, hum status bata denge.\nYa yahan check kijiye 👉 https://www.wahspices.in/track-order" },
+            new() { Enabled = true, Words = "price, rate, kitne ka, price list", Match = "contains", Reply = "See all our products and prices here 👉 https://www.wahspices.in/products\nFree delivery on orders above ₹499! 🚚" },
+            new() { Enabled = true, Words = "track, status, kab aayega, where is my order", Match = "contains", Reply = "Send us your order number (e.g. WAH-12345) and we will share its status.\nOr check it here 👉 https://www.wahspices.in/track-order" },
         },
     };
 }
