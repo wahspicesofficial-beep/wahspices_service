@@ -137,7 +137,8 @@ public class ProductService : IProductService, IAdminProductService
             p.Rating, p.ReviewCount, breakdown,
             p.CaloriesPer100g.HasValue ? new NutritionDto(p.CaloriesPer100g, p.ProteinPer100g, p.FatPer100g, p.CarbsPer100g, p.FiberPer100g) : null,
             p.InStock, p.Featured, p.SeoTitle, p.SeoDescription,
-            p.SubCategorySlug, MapVariants(p), p.HsnCode, p.GstRate, p.IsDraft
+            p.SubCategorySlug, MapVariants(p), p.HsnCode, p.GstRate, p.IsDraft,
+            p.MinOrderQty, p.MaxOrderQty
         );
 
         return detail;
@@ -357,6 +358,8 @@ public class ProductService : IProductService, IAdminProductService
 
     public async Task<ApiResponse<ProductDto>> CreateAsync(CreateProductRequest request, string? imageUrl = null)
     {
+        var limitErr = CheckOrderLimits(request.MinOrderQty, request.MaxOrderQty);
+        if (limitErr != null) return ApiResponse<ProductDto>.Fail("VALIDATION_ERROR", limitErr);
         // Auto-generate slug from name if not provided
         var baseSlug = string.IsNullOrWhiteSpace(request.Slug)
             ? System.Text.RegularExpressions.Regex.Replace(request.Name.ToLower().Trim(), @"[^a-z0-9]+", "-").Trim('-')
@@ -393,6 +396,8 @@ public class ProductService : IProductService, IAdminProductService
             Usages = request.Usages is { Length: > 0 } ? JsonSerializer.Serialize(request.Usages) : null,
             SeoTitle = request.SeoTitle,
             SeoDescription = request.SeoDescription,
+            MinOrderQty = request.MinOrderQty,
+            MaxOrderQty = request.MaxOrderQty,
             InStock = true,
             CreatedBy = "admin"
         };
@@ -407,6 +412,8 @@ public class ProductService : IProductService, IAdminProductService
 
     public async Task<ApiResponse<ProductDto>> UpdateAsync(int id, CreateProductRequest request)
     {
+        var limitErr = CheckOrderLimits(request.MinOrderQty, request.MaxOrderQty);
+        if (limitErr != null) return ApiResponse<ProductDto>.Fail("VALIDATION_ERROR", limitErr);
         var p = await _db.Products.Include(x => x.Variants).FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
         if (p == null) return ApiResponse<ProductDto>.Fail("NOT_FOUND", "Product not found");
 
@@ -428,6 +435,8 @@ public class ProductService : IProductService, IAdminProductService
         p.GstRate = await HsnRates.RateForAsync(_db, request.HsnCode) ?? request.GstRate;   // HSN master wins
         p.Featured = request.Featured;
         p.IsDraft = request.IsDraft;
+        p.MinOrderQty = request.MinOrderQty;
+        p.MaxOrderQty = request.MaxOrderQty;
         p.SubCategorySlug = string.IsNullOrWhiteSpace(request.SubCategory) ? null : request.SubCategory.ToLower();
         if (request.Usages != null)
             p.Usages = request.Usages.Length > 0 ? JsonSerializer.Serialize(request.Usages) : null;
@@ -547,5 +556,14 @@ public class ProductService : IProductService, IAdminProductService
             p.Mrp > 0 ? Math.Round((p.Mrp - p.Price) / p.Mrp * 100, 0) : 0,
             p.Weight, p.PackType, p.Badge, p.BgColor, p.ImageUrl,
             p.Rating, p.ReviewCount, p.InStock, p.Featured, p.HsnCode, p.GstRate,
-            p.SubCategorySlug, MapVariants(p));
+            p.SubCategorySlug, MapVariants(p), p.MinOrderQty, p.MaxOrderQty);
+
+    /// <summary>Checks the per-product order limits (null = none). Returns an error message or null.</summary>
+    public static string? CheckOrderLimits(int? min, int? max)
+    {
+        if (min is < 1 or > 100) return "Minimum quantity must be between 1 and 100";
+        if (max is < 1 or > 100) return "Maximum quantity must be between 1 and 100";
+        if (min.HasValue && max.HasValue && min > max) return "Minimum quantity can't be more than the maximum";
+        return null;
+    }
 }

@@ -4368,6 +4368,12 @@ namespace WahSpices.Infrastructure.Migrations
                     b.Property<bool>("IsDraft")
                         .HasColumnType("bit");
 
+                    b.Property<int?>("MaxOrderQty")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("MinOrderQty")
+                        .HasColumnType("int");
+
                     b.Property<decimal>("Mrp")
                         .HasColumnType("decimal(10,2)");
 

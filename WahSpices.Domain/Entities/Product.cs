@@ -36,6 +36,10 @@ public class Product : BaseEntity
     public bool InStock { get; set; } = true;
     public bool Featured { get; set; } = false;
     public bool IsDraft { get; set; } = false;
+    /// <summary>Website orders: smallest / largest quantity of this product (all pack sizes together) one order may have.
+    /// Null = no own limit (the store-wide 1–100 still applies). Not used for admin billing / field sales.</summary>
+    public int? MinOrderQty { get; set; }
+    public int? MaxOrderQty { get; set; }
     public string? HsnCode { get; set; }
     public decimal GstRate { get; set; } = 18;
     public string? SeoTitle { get; set; }

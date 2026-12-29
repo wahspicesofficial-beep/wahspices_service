@@ -61,7 +61,9 @@ public record ProductDto(
     string? HsnCode,
     decimal GstRate,
     string? SubCategory,
-    List<ProductVariantDto> Variants
+    List<ProductVariantDto> Variants,
+    int? MinOrderQty = null,
+    int? MaxOrderQty = null
 );
 
 public record ProductDetailDto(
@@ -94,7 +96,9 @@ public record ProductDetailDto(
     List<ProductVariantDto> Variants,
     string? HsnCode,
     decimal GstRate,
-    bool IsDraft
+    bool IsDraft,
+    int? MinOrderQty = null,
+    int? MaxOrderQty = null
 );
 
 public record RatingBreakdown(int Star5, int Star4, int Star3, int Star2, int Star1);
@@ -153,5 +157,7 @@ public record CreateProductRequest(
     string? ImageUrl = null,
     string? SeoTitle = null,
     string? SeoDescription = null,
-    List<ProductVariantRequest>? Variants = null
+    List<ProductVariantRequest>? Variants = null,
+    int? MinOrderQty = null,
+    int? MaxOrderQty = null
 );

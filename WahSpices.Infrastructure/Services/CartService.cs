@@ -61,7 +61,7 @@ public class CartService : ICartService
 
         if (existing != null)
         {
-            existing.Quantity += quantity;
+            existing.Quantity = Clamp(product, existing.Quantity + quantity);
             existing.UpdatedAt = DateTime.UtcNow;
         }
         else
@@ -69,7 +69,7 @@ public class CartService : ICartService
             _db.CartItems.Add(new CartItem
             {
                 UserId = userId, ProductId = productId,
-                Quantity = quantity, CreatedBy = userId.ToString()
+                Quantity = Clamp(product, quantity), CreatedBy = userId.ToString()
             });
         }
 
@@ -91,7 +91,8 @@ public class CartService : ICartService
         }
         else
         {
-            item.Quantity = quantity;
+            var prod = await _db.Products.AsNoTracking().FirstOrDefaultAsync(p => p.Id == productId);
+            item.Quantity = prod == null ? Math.Min(quantity, 100) : Clamp(prod, quantity);
             item.UpdatedAt = DateTime.UtcNow;
         }
 
@@ -179,21 +180,33 @@ public class CartService : ICartService
         return await GetSummary(userId);
     }
 
+    /// <summary>Keeps a cart quantity inside the product's own min / max (and the store-wide 1–100).</summary>
+    private static int Clamp(Product p, int qty)
+    {
+        var max = Math.Min(p.MaxOrderQty ?? 100, 100);
+        var min = Math.Min(p.MinOrderQty ?? 1, max);
+        return Math.Clamp(qty, Math.Max(1, min), max);
+    }
+
     // ── Sync cart ─────────────────────────────────────────────────────────
     public async Task<ApiResponse<CartSummaryDto>> SyncCartAsync(int userId, List<CartItemRequest> guestItems)
     {
+        var syncIds = guestItems.Select(g => g.ProductId).Distinct().ToList();
+        var limits = await _db.Products.AsNoTracking().Where(p => syncIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id);
         foreach (var g in guestItems)
         {
             var existing = await _db.CartItems
                 .FirstOrDefaultAsync(c => c.UserId == userId && c.ProductId == g.ProductId && !c.IsDeleted);
 
+            var q = Math.Max(existing?.Quantity ?? 0, g.Quantity);
+            if (limits.TryGetValue(g.ProductId, out var lp)) q = Clamp(lp, q);
             if (existing != null)
-                existing.Quantity = Math.Max(existing.Quantity, g.Quantity);
+                existing.Quantity = q;
             else
                 _db.CartItems.Add(new CartItem
                 {
                     UserId = userId, ProductId = g.ProductId,
-                    Quantity = g.Quantity, CreatedBy = userId.ToString()
+                    Quantity = q, CreatedBy = userId.ToString()
                 });
         }
 

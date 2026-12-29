@@ -84,6 +84,11 @@ public class OrderService : IOrderService
 
             if (error == null && !p.InStock) error = $"{p.Name} is out of stock";
             if (error == null && (i.Quantity < 1 || i.Quantity > 100)) error = $"Quantity for {p.Name} must be between 1 and 100";
+            // Per-product limits set by the admin — counted over all pack sizes of the product in this order
+            if (error == null && p.MinOrderQty is int minQ && wanted[p.Id] < minQ)
+                error = $"Please order at least {minQ} of {p.Name}";
+            if (error == null && p.MaxOrderQty is int maxQ && wanted[p.Id] > maxQ)
+                error = $"You can order at most {maxQ} of {p.Name} at a time";
             if (error == null && variant != null && i.VariantId.HasValue && variantStock.TryGetValue(variant.Id, out var vHave) && vHave < wantedVariant[variant.Id])
                 error = vHave <= 0 ? $"{p.Name} ({variant.Weight}) is out of stock" : $"Only {vHave} pack(s) of {p.Name} ({variant.Weight}) left in stock";
             if (error == null && stock.TryGetValue(p.Id, out var have) && have < wanted[p.Id])
