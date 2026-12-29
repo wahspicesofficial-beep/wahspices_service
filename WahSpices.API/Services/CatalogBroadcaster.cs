@@ -13,7 +13,7 @@ namespace WahSpices.API.Services;
 /// the products are re-read from the database — what shoppers receive is always the committed, server-side truth,
 /// in exactly the GET /api/products shape. Drafts / deleted products are sent as { id, removed: true }.
 /// </summary>
-public sealed class CatalogBroadcaster(IServiceScopeFactory scopes, IHubContext<CatalogHub> hub, ILogger<CatalogBroadcaster> log)
+public sealed class CatalogBroadcaster(IServiceScopeFactory scopes, IHubContext<CatalogHub> hub, CatalogWatcher watcher, ILogger<CatalogBroadcaster> log)
     : BackgroundService, ICatalogChangeSink
 {
     private readonly Channel<int> _queue = Channel.CreateBounded<int>(new BoundedChannelOptions(5000)
@@ -50,6 +50,8 @@ public sealed class CatalogBroadcaster(IServiceScopeFactory scopes, IHubContext<
                 foreach (var gone in ids.Except(products.Select(p => p.Id))) payload.Add(new { id = gone, removed = true });
                 if (payload.Count == 0) continue;
                 await hub.Clients.All.SendAsync(CatalogHub.ProductsUpdated, payload, stop);
+                watcher.Remember(payload.OfType<WahSpices.Application.DTOs.Product.ProductDto>(),
+                    ids.Where(i => !payload.OfType<WahSpices.Application.DTOs.Product.ProductDto>().Any(d => d.Id == i)));
                 log.LogInformation("Live catalog update sent for {Count} product(s): {Ids}", ids.Count, string.Join(",", ids.Take(20)));
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }

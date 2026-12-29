@@ -83,6 +83,9 @@ builder.Services.AddScoped<ICategoryService, CategoryService>();
 builder.Services.AddScoped<IFileUploadService, FileUploadService>();
 builder.Services.AddHostedService<WahSpices.API.Services.WebpBackfillService>();
 // Live catalog: product price / stock changes pushed to every open shop page (/hubs/catalog)
+builder.Services.AddSingleton<WahSpices.API.Services.CatalogLiveState>();
+builder.Services.AddSingleton<WahSpices.API.Services.CatalogWatcher>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<WahSpices.API.Services.CatalogWatcher>());   // cross-process / missed-change safety net
 builder.Services.AddSingleton<WahSpices.API.Services.CatalogBroadcaster>();
 builder.Services.AddSingleton<WahSpices.Infrastructure.Services.ICatalogChangeSink>(sp => sp.GetRequiredService<WahSpices.API.Services.CatalogBroadcaster>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<WahSpices.API.Services.CatalogBroadcaster>());   // WebP copies of existing uploads

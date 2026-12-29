@@ -25,6 +25,22 @@ public class ProductsController : ControllerBase
         return Ok(result);
     }
 
+    /// <summary>
+    /// Price / MRP / stock / pack sizes / min-max order qty of every published product, with a version (ETag).
+    /// Shop pages call it after a live-connection reconnect, when the tab becomes visible and every 30 s, so a missed
+    /// real-time push can never leave a stale price on screen. 304 when nothing changed since the client's version.
+    /// </summary>
+    [HttpGet("live-state")]
+    public async Task<IActionResult> LiveState([FromServices] WahSpices.API.Services.CatalogLiveState state, CancellationToken ct)
+    {
+        var snap = await state.GetAsync(TimeSpan.FromSeconds(3), ct);
+        var etag = $"\"{snap.Version}\"";
+        Response.Headers.CacheControl = "no-cache";
+        Response.Headers.ETag = etag;
+        if (Request.Headers.IfNoneMatch.Any(v => v == etag)) return StatusCode(StatusCodes.Status304NotModified);
+        return Ok(WahSpices.Application.Common.ApiResponse<object>.Ok(new { version = snap.Version, items = snap.Items }));
+    }
+
     /// <summary>Get featured products for homepage</summary>
     [HttpGet("featured")]
     public async Task<IActionResult> GetFeatured([FromQuery] int limit = 8)
